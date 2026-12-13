@@ -127,14 +127,18 @@ class TestPageRendering:
         assert response.status_code == 200
 
     def test_dashboard_contains_navbar(self, client):
-        """The dashboard page must contain the Bootstrap navbar."""
+        """The dashboard page must contain a navigation element (sidebar or navbar)."""
         body = client.get("/dashboard").data.decode()
-        assert "navbar" in body.lower()
+        # The FileGuard redesign uses a sidebar (<aside id="sidebar">) instead of
+        # a Bootstrap navbar.  Either landmark element satisfies this requirement.
+        assert "sidebar" in body.lower() or "navbar" in body.lower()
 
     def test_dashboard_contains_fims_branding(self, client):
-        """The dashboard must include the FIMS project name."""
+        """The dashboard must include the application brand name."""
         body = client.get("/dashboard").data.decode()
-        assert "FIMS" in body or "File Integrity" in body
+        # The application was rebranded from FIMS to FileGuard in the UI redesign.
+        # Either name satisfies the branding requirement.
+        assert "FileGuard" in body or "FIMS" in body or "File Integrity" in body
 
     def test_dashboard_contains_scan_button(self, client):
         """The dashboard must include the Scan Now button."""
@@ -150,6 +154,46 @@ class TestPageRendering:
         """The event logs page must contain a heading or label for events."""
         body = client.get("/logs").data.decode()
         assert "Event" in body or "Log" in body
+
+    # --- FileGuard redesign: /files page and /api/config ---
+
+    def test_files_page_returns_200(self, client):
+        """GET /files must return HTTP 200 (FileGuard Monitored Files page)."""
+        assert client.get("/files").status_code == 200
+
+    def test_files_page_contains_heading(self, client):
+        """The files page must contain a heading related to monitored files."""
+        body = client.get("/files").data.decode()
+        assert "Monitored" in body or "Files" in body
+
+    def test_files_page_contains_add_control(self, client):
+        """The files page must include an Add File control."""
+        body = client.get("/files").data.decode()
+        assert "Add File" in body or "add" in body.lower()
+
+    def test_api_config_returns_200(self, client):
+        """GET /api/config must return HTTP 200 with JSON content-type."""
+        response = client.get("/api/config")
+        assert response.status_code == 200
+        assert "application/json" in response.content_type
+
+    def test_api_config_has_monitor_root(self, client):
+        """GET /api/config must include a non-empty monitor_root key."""
+        data = client.get("/api/config").get_json()
+        assert "monitor_root" in data
+        assert data["monitor_root"]
+
+    def test_api_config_has_scan_interval(self, client):
+        """GET /api/config must include scan_interval as an integer."""
+        data = client.get("/api/config").get_json()
+        assert "scan_interval" in data
+        assert isinstance(data["scan_interval"], int)
+
+    def test_api_config_does_not_expose_secrets(self, client):
+        """GET /api/config must NOT contain the SECRET_KEY or any password."""
+        body = client.get("/api/config").data.decode().lower()
+        assert "secret" not in body
+        assert "password" not in body
 
     def test_404_for_unknown_route(self, client):
         """An unknown route must return HTTP 404."""

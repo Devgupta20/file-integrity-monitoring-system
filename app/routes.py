@@ -48,6 +48,12 @@ def dashboard():
     return render_template("dashboard.html")
 
 
+@main.route("/files")
+def files():
+    """Render the monitored-files management page (FileGuard UI)."""
+    return render_template("files.html")
+
+
 @main.route("/logs")
 def logs():
     """Render the event log page (HTML)."""
@@ -196,3 +202,24 @@ def api_scan_now():
     """
     scan_all_files(current_app._get_current_object())
     return jsonify({"success": True, "message": "Scan complete."}), 200
+
+
+@main.route("/api/config")
+def api_config():
+    """
+    Return safe, non-sensitive application configuration for the UI.
+
+    Only values the frontend legitimately needs are exposed.
+    SECRET_KEY, DATABASE_URL and other sensitive settings are intentionally
+    excluded from this response.
+
+    Returns JSON:
+      {
+        "monitor_root":    "/absolute/path/to/monitored_files",
+        "scan_interval":   30
+      }
+    """
+    return jsonify({
+        "monitor_root":  current_app.config.get("MONITOR_ROOT", ""),
+        "scan_interval": current_app.config.get("SCAN_INTERVAL_SECONDS", 30),
+    })

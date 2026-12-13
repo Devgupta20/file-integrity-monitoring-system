@@ -1,26 +1,47 @@
-# 🛡️ File Integrity Monitoring System (FIMS)
+# 🛡️ FileGuard — File Integrity Monitoring System
 
-A beginner-friendly cybersecurity project built for B.Tech 2nd Year.  
-FIMS uses **SHA-256 hashing** to detect unauthorized changes to local files and displays alerts through a live web dashboard.
+A professional cybersecurity dashboard built for B.Tech 2nd Year.  
+FileGuard uses **SHA-256 hashing** to detect unauthorized changes to local files and displays real-time alerts through a dark-themed cybersecurity dashboard.
 
 > **Core concept:** Every file has a unique SHA-256 fingerprint. If even one byte changes, the fingerprint changes — making tampering impossible to hide.
 
 ---
 
-## 📸 Features
+## 📸 Dashboard Features
 
 | Feature | Description |
 |---|---|
-| **SHA-256 Baseline** | Hashes each file when it is added and stores it as the trusted baseline |
-| **Authorized Root** | Only files inside the configured `MONITOR_ROOT` directory can be monitored |
-| **Live Dashboard** | Web UI that auto-refreshes every 10 seconds with current file status |
-| **Auto Scanner** | Background APScheduler thread scans all monitored files on a configurable interval |
-| **Manual Scan** | "Scan Now" button for instant, on-demand integrity checks |
-| **Tamper Detection** | Flags files as `MODIFIED` when their hash deviates from the baseline |
-| **Deletion Detection** | Flags files as `DELETED` when they disappear from disk |
-| **Re-baseline** | Accept a file's new state as trusted (clears the alert) |
-| **Event Log** | Full audit trail of every integrity event with timestamps |
-| **Secure Config** | Secret key and settings loaded from environment variables via `.env` |
+| **Dark Navy UI** | Professional cybersecurity theme with cyan accent colours |
+| **Collapsible Sidebar** | Persistent navigation that collapses to icons on desktop, slides in on mobile |
+| **Stat Cards** | Live counts for Total, Secure, Modified, Deleted files and Integrity % |
+| **Integrity Score** | Percentage of files with matching hashes, with animated progress bar |
+| **Donut Chart** | Real-time file status distribution via Chart.js |
+| **Activity Chart** | Event type counts from the last 100 log entries |
+| **Recent Events** | Inline list of the 6 most recent integrity events |
+| **System Status** | Topbar indicator that pulses red when alerts are present |
+| **Auto Refresh** | Dashboard and files table refresh automatically every 10–15 seconds |
+| **Toast Notifications** | Non-blocking success/error/warning messages for all actions |
+
+## 📂 File Management
+
+| Feature | Description |
+|---|---|
+| **Add File** | Modal form with MONITOR_ROOT display and Enter-key support |
+| **Search + Filter** | Live search by name/path and status dropdown filter |
+| **File Details Modal** | Full SHA-256 hash display with one-click copy button |
+| **Re-baseline** | Confirmation dialog to accept new content as trusted baseline |
+| **Remove** | Confirmation dialog — removes monitoring only, never deletes disk file |
+| **Safe XSS Prevention** | All filenames and paths inserted via `textContent`, never `innerHTML` |
+
+## 📋 Event Logs
+
+| Feature | Description |
+|---|---|
+| **Search** | Filter events by filename or path |
+| **Event Type Filter** | Dropdown for ADDED / MODIFIED / DELETED / RESTORED / REBASELINED / REMOVED |
+| **Colour-coded Badges** | Each event type has a distinct colour |
+| **Hash Comparison** | Old and new hash columns (truncated, full value in title attribute) |
+| **Responsive Table** | Scrolls horizontally on mobile |
 
 ---
 
@@ -47,8 +68,23 @@ College Project/
 │   │   └── helpers.py            # Shared utility functions
 │   │
 │   ├── database/                 # SQLite database created here at runtime
-│   ├── templates/                # Jinja2 HTML templates
-│   └── static/                   # CSS and JavaScript
+│   │
+│   ├── templates/
+│   │   ├── base.html             # Dark sidebar layout, topbar, toast container
+│   │   ├── dashboard.html        # Stat cards, charts, recent events, quick-add
+│   │   ├── files.html            # File table, search/filter, modals
+│   │   └── logs.html             # Event log table with search and type filter
+│   │
+│   └── static/
+│       ├── css/style.css         # FileGuard dark theme (CSS custom properties)
+│       ├── js/main.js            # All dashboard JS (no external runtime deps)
+│       └── vendor/               # Offline copies of third-party assets
+│           ├── bootstrap.min.css
+│           ├── bootstrap.bundle.min.js
+│           ├── bootstrap-icons.min.css
+│           ├── chart.umd.min.js
+│           ├── fonts/            # Bootstrap Icons webfonts
+│           └── LICENSES.txt      # MIT license notices for bundled libraries
 │
 ├── monitored_files/              # Default MONITOR_ROOT — safe demo files
 │   ├── sample1.txt
@@ -57,8 +93,8 @@ College Project/
 ├── tests/
 │   ├── conftest.py               # Shared fixtures: app, client, authorized_file
 │   ├── test_scanner.py           # SHA-256 unit tests (7 tests)
-│   ├── test_integration.py       # Integration tests (89 tests, 15 classes)
-│   ├── test_security.py          # Security tests (34 tests, 2 skipped on Windows)
+│   ├── test_integration.py       # Integration tests (99 tests, 16 classes)
+│   ├── test_security.py          # Security tests (36 tests, 2 skipped on Windows)
 │   └── test_advanced.py          # DB persistence + live scheduler tests (4 tests)
 │
 └── docs/
@@ -77,10 +113,12 @@ College Project/
 | Backend | Python 3.10+, Flask 3.0 |
 | Database | SQLite via Flask-SQLAlchemy |
 | Background jobs | APScheduler 3.10 |
-| Frontend | HTML5, Bootstrap 5, vanilla JavaScript (Fetch API) |
+| Frontend | HTML5, CSS3 custom properties, vanilla JS (Fetch API) |
+| Charts | Chart.js 4.4 (bundled offline) |
+| UI components | Bootstrap 5.3 + Bootstrap Icons 1.11 (bundled offline) |
 | Hashing | Python `hashlib` — SHA-256 |
 | Path security | Python `pathlib` — `Path.resolve()` for canonical path comparison |
-| Testing | pytest, pytest-cov |
+| Testing | pytest 8.2, pytest-cov |
 
 ---
 
@@ -112,13 +150,11 @@ source venv/bin/activate
 
 ### 4. Install dependencies
 
-**Development + testing (recommended):**
 ```bash
+# Development + testing (recommended)
 pip install -r requirements-dev.txt
-```
 
-**Production only:**
-```bash
+# Production only
 pip install -r requirements.txt
 ```
 
@@ -133,13 +169,14 @@ cp .env.example .env
 ```
 
 Open `.env` and set your values:
+
 ```ini
 SECRET_KEY=your-long-random-secret-key-here
 FIMS_SCAN_INTERVAL=30
 FIMS_DEBUG=false
 
-# Optional: change the authorized monitoring directory
-# FIMS_MONITOR_ROOT=C:\Users\YourName\files_to_monitor
+# Optional: restrict monitoring to a specific directory
+# FIMS_MONITOR_ROOT=C:\Users\YourName\Documents\files_to_monitor
 ```
 
 > Generate a strong key: `python -c "import secrets; print(secrets.token_hex(32))"`
@@ -154,69 +191,64 @@ python run.py
 
 Open **http://127.0.0.1:5000** in your browser.
 
-The SQLite database (`app/database/fims.db`) is created automatically on first run.
+The app creates `app/database/fims.db` automatically on first run and binds
+to `127.0.0.1` only — it is not reachable from other machines.
 
-> The app binds to `127.0.0.1` only — it is not reachable from other machines on the network.
+### Pages
+
+| URL | Description |
+|---|---|
+| `/dashboard` | Live stats, charts, recent events, quick-add file |
+| `/files` | Full file management — search, filter, details, rebaseline, remove |
+| `/logs` | Event audit trail with search and type filter |
 
 ---
 
 ## 🔒 Authorized Monitoring Directory (MONITOR_ROOT)
 
-FIMS restricts file monitoring to a single authorized directory tree.
+FileGuard restricts monitoring to a single authorized directory tree.
 
 **Default:** `monitored_files/` inside the project folder.  
-**Override:** Set `FIMS_MONITOR_ROOT` in your `.env` file.
+**Override:** Set `FIMS_MONITOR_ROOT` in `.env`.
 
 ```ini
-FIMS_MONITOR_ROOT=C:\Users\YourName\Documents\files_to_monitor
+FIMS_MONITOR_ROOT=C:\Users\YourName\Documents\secured_files
 ```
 
-Attempting to monitor a file outside this directory returns:
+Attempting to register a file outside this directory returns:
 ```json
 { "success": false, "message": "Access denied: file is outside the authorised monitoring directory." }
 ```
 
 **What this prevents:**
-- Directory traversal attacks (`../../windows/system32/...`)
-- Monitoring of OS system files or other users' files  
-- Symlink and Windows junction escapes pointing outside the authorized root
-- Any disk read of an unauthorized path (hashing is never attempted)
-
-See `docs/testing_guide.md` for step-by-step demo instructions.
+- Directory traversal (`../../windows/system32/...`)
+- Symlink and Windows junction escapes
+- Monitoring of OS system files or any path the user did not explicitly authorize
 
 ---
 
 ## 🧪 Running the Tests
 
 ```bash
-# Run all tests with verbose output
+# Full suite — verbose
 python -m pytest tests/ -v
 
-# Run with coverage report
+# With coverage
 python -m pytest tests/ -v --cov=app --cov-report=term-missing
 ```
 
-**Verified results (feature/integrity-testing branch):**
+**Verified results (feature/dashboard-ui branch):**
 
 ```
 tests/test_advanced.py        4 passed   (DB persistence + live scheduler)
-tests/test_integration.py    89 passed   (14 test classes)
-tests/test_scanner.py         7 passed   (SHA-256 unit tests — original suite)
-tests/test_security.py       36 passed, 2 skipped
-                             -----------------------------------------
-TOTAL                       136 passed, 2 skipped, 0 failed
-
-Coverage: 91% of app/ source code
-  app/__init__.py          100%
-  app/models.py            100%
-  app/monitor/scanner.py    91%
-  app/monitor/scheduler.py 100%
-  app/routes.py             97%
-  app/utils/helpers.py       0%  (utility functions not yet used by any route)
+tests/test_integration.py    99 passed   (16 classes — includes /files and /api/config)
+tests/test_scanner.py         7 passed   (SHA-256 unit tests)
+tests/test_security.py       33 passed, 2 skipped
+                             ─────────────────────────
+TOTAL                       143 passed, 2 skipped, 0 failed
 ```
 
-The 2 skipped tests require symlink creation privileges not available on
-standard Windows. They pass on Linux and macOS.
+The 2 skipped tests require symlink creation privileges unavailable on standard Windows.
 
 ---
 
@@ -226,9 +258,10 @@ standard Windows. They pass on Linux and macOS.
 |---|---|---|
 | `GET` | `/api/status` | List all monitored files and their status |
 | `GET` | `/api/logs` | List the 100 most recent events |
-| `POST` | `/api/add-file` | Add a file `{"filepath": "/abs/path"}` (must be inside MONITOR_ROOT) |
-| `POST` | `/api/remove-file/<id>` | Remove a file from the watchlist |
-| `POST` | `/api/rebaseline/<id>` | Accept current hash as new baseline |
+| `GET` | `/api/config` | Safe config: `monitor_root` and `scan_interval` only |
+| `POST` | `/api/add-file` | Add a file `{"filepath": "…"}` (must be inside MONITOR_ROOT) |
+| `POST` | `/api/remove-file/<id>` | Remove a file from monitoring (does not delete disk file) |
+| `POST` | `/api/rebaseline/<id>` | Accept current hash as new trusted baseline |
 | `POST` | `/api/scan-now` | Trigger an immediate scan |
 
 ---
@@ -237,13 +270,14 @@ standard Windows. They pass on Linux and macOS.
 
 | Protection | Implementation |
 |---|---|
-| **Authorized root enforcement** | `validate_path()` in `scanner.py` — uses `pathlib.resolve()` to canonicalise before checking |
-| **Directory traversal blocked** | `Path.resolve()` collapses `../../..` before the MONITOR_ROOT prefix check |
+| **Authorized root enforcement** | `validate_path()` in `scanner.py` — `pathlib.resolve()` before prefix check |
+| **Directory traversal blocked** | `resolve()` collapses `../../..` sequences before authorisation |
 | **Symlink escape blocked** | `resolve()` follows symlinks to their real target before checking |
+| **XSS prevention** | All untrusted strings rendered via `textContent`, never `innerHTML` |
 | **SECRET_KEY** | Never in source code — read from `.env` via `os.environ` |
+| **API config safety** | `/api/config` exposes only `monitor_root` and `scan_interval` |
 | **SQL injection** | SQLAlchemy ORM (parameterized queries) throughout |
 | **Localhost only** | App binds to `127.0.0.1` — not network-accessible |
-| **No admin rights needed** | App runs as the current user, reads only files in MONITOR_ROOT |
 
 ---
 
@@ -253,12 +287,12 @@ standard Windows. They pass on Linux and macOS.
 |---|---|
 | **SHA-256 hashing** | `compute_hash()` in `scanner.py` |
 | **Tamper detection** | Baseline vs. current hash comparison in `scan_all_files()` |
-| **Avalanche effect** | A one-byte change produces a completely different 64-char hash |
+| **Avalanche effect** | One-byte change produces completely different 64-char hash |
 | **Audit trail / non-repudiation** | Every event written to `event_log` with timestamp |
-| **Principle of least privilege** | Localhost binding, no admin rights, files restricted to MONITOR_ROOT |
-| **Secure configuration** | Secrets in environment variables, never in source code |
-| **Input validation** | `validate_path()` checks before any disk I/O |
-| **Path canonicalization** | `pathlib.Path.resolve()` before authorization check |
+| **Principle of least privilege** | Localhost binding, no admin rights, MONITOR_ROOT restriction |
+| **Secure configuration** | Secrets in environment variables, not source code |
+| **Input validation & path canonicalization** | `validate_path()` before any disk I/O |
+| **XSS prevention** | DOM `textContent` API throughout the JavaScript |
 
 ---
 
@@ -275,7 +309,7 @@ standard Windows. They pass on Linux and macOS.
 ## 📄 License
 
 This project is for educational purposes.  
-Free to use, modify, and extend for academic work.
+Third-party libraries bundled in `app/static/vendor/` are MIT licensed — see `app/static/vendor/LICENSES.txt`.
 
 ---
 

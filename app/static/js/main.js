@@ -1007,3 +1007,479 @@ function escHtml(str) {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
 }
+
+
+/* ============================================================
+   9. Topbar: unread alert badge (runs on every page)
+   ============================================================ */
+async function refreshAlertBadge() {
+  try {
+    const data = await apiFetch("/api/alerts/unread-count");
+    const badge = document.getElementById("alertNavBadge");
+    if (!badge) return;
+    if (data.unread > 0) {
+      badge.textContent = data.unread;
+      badge.style.display = "";
+    } else {
+      badge.style.display = "none";
+    }
+  } catch (_) {}
+}
+
+// Poll unread count every 15 s on all pages
+document.addEventListener("DOMContentLoaded", () => {
+  refreshAlertBadge();
+  setInterval(refreshAlertBadge, 15000);
+});
+
+
+/* ============================================================
+   10. Alerts page
+   ============================================================ */
+let _allAlerts = [];
+
+function initAlerts() {
+  refreshAlerts();
+}
+
+async function refreshAlerts() {
+  try {
+    _allAlerts = await apiFetch("/api/alerts?limit=200");
+    renderAlertSummary(_allAlerts);
+    applyAlertFilters();
+    renderTimeline(_allAlerts.slice(0, 20));
+  } catch (err) {
+    const c = document.getElementById("alertListContainer");
+    if (c) { c.innerHTML = ""; c.appendChild(makeErrorCard("Failed to load alerts: " + err.message)); }
+  }
+}
+
+function renderAlertSummary(alerts) {
+  setText("countCritical", alerts.filter(a => a.severity === "CRITICAL").length);
+  setText("countHigh",     alerts.filter(a => a.severity === "HIGH").length);
+  setText("countMedium",   alerts.filter(a => a.severity === "MEDIUM").length);
+  setText("countUnread",   alerts.filter(a => !a.is_read).length);
+}
+
+function applyAlertFilters() {
+  const search   = (document.getElementById("alertSearch")?.value   || "").toLowerCase();
+  const severity = document.getElementById("severityFilter")?.value || "";
+  const readVal  = document.getElementById("readFilter")?.value     || "";
+
+  const filtered = _allAlerts.filter(a => {
+    const ms = !search   || a.filepath.toLowerCase().includes(search) || a.filename.toLowerCase().includes(search);
+    const sv = !severity || a.severity === severity;
+    const rv = !readVal  || (readVal === "true" ? a.is_read : !a.is_read);
+    return ms && sv && rv;
+  });
+
+  renderAlertList(filtered);
+  const lbl = document.getElementById("alertCountLabel");
+  if (lbl) lbl.textContent = `${filtered.length} of ${_allAlerts.length} alerts`;
+}
+
+function renderAlertList(alerts) {
+  const container = document.getElementById("alertListContainer");
+  if (!container) return;
+  container.innerHTML = "";
+
+  if (alerts.length === 0) {
+    const card = document.createElement("div");
+    card.className = "fg-card";
+    card.appendChild(emptyState("bi-shield-check", "No alerts found", "Adjust your filters or run a scan."));
+    container.appendChild(card);
+    return;
+  }
+
+  alerts.forEach(a => {
+    const card = document.createElement("div");
+    card.className = "fg-card mb-2";
+    card.style.cursor = "pointer";
+    card.style.opacity = a.is_read ? "0.65" : "1";
+    card.style.borderLeft = `4px solid ${severityColor(a.severity)}`;
+    card.addEventListener("click", () => openAlertModal(a));
+
+    const row = document.createElement("div");
+    row.style.display = "flex";
+    row.style.alignItems = "flex-start";
+    row.style.gap = "12px";
+
+    const dot = document.createElement("div");
+    dot.style.width = "10px";
+    dot.style.height = "10px";
+    dot.style.borderRadius = "50%";
+    dot.style.background = severityColor(a.severity);
+    dot.style.flexShrink = "0";
+    dot.style.marginTop = "4px";
+
+    const info = document.createElement("div");
+    info.style.flex = "1";
+    info.style.minWidth = "0";
+
+    const topRow = document.createElement("div");
+    topRow.style.display = "flex";
+    topRow.style.justifyContent = "space-between";
+    topRow.style.flexWrap = "wrap";
+    topRow.style.gap = "6px";
+
+    const left = document.createElement("div");
+    left.style.display = "flex";
+    left.style.alignItems = "center";
+    left.style.gap = "8px";
+
+    const svBadge = makeSeverityBadge(a.severity);
+    const typeBadge = makeEventBadge(a.alert_type);
+    if (!a.is_read) {
+      const unreadDot = document.createElement("span");
+      unreadDot.style.cssText = "width:7px;height:7px;border-radius:50%;background:var(--fg-cyan);display:inline-block;";
+      left.appendChild(unreadDot);
+    }
+    left.appendChild(svBadge);
+    left.appendChild(typeBadge);
+
+    const ts = document.createElement("span");
+    ts.style.fontSize = "0.72rem";
+    ts.style.color = "var(--fg-text-muted)";
+    ts.textContent = a.created_at || "—";
+
+    topRow.appendChild(left);
+    topRow.appendChild(ts);
+
+    const msgEl = document.createElement("div");
+    msgEl.style.fontSize = "0.85rem";
+    msgEl.style.color = "var(--fg-text-primary)";
+    msgEl.style.marginTop = "4px";
+    msgEl.textContent = a.message;    // safe
+
+    const pathEl = document.createElement("div");
+    pathEl.style.fontSize = "0.72rem";
+    pathEl.style.color = "var(--fg-text-muted)";
+    pathEl.style.marginTop = "2px";
+    pathEl.textContent = shortenPath(a.filepath, 65);    // safe
+
+    info.appendChild(topRow);
+    info.appendChild(msgEl);
+    info.appendChild(pathEl);
+    row.appendChild(dot);
+    row.appendChild(info);
+    card.appendChild(row);
+    container.appendChild(card);
+  });
+}
+
+function renderTimeline(alerts) {
+  const tl = document.getElementById("alertTimeline");
+  if (!tl) return;
+  tl.innerHTML = "";
+  if (alerts.length === 0) {
+    tl.appendChild(emptyState("bi-clock", "No events yet", "Events appear after the first scan."));
+    return;
+  }
+  alerts.forEach(a => {
+    const item = document.createElement("div");
+    item.className = "event-item";
+
+    const dot = document.createElement("div");
+    dot.className = `event-dot event-dot-${a.alert_type.toLowerCase()}`;
+
+    const info = document.createElement("div");
+    info.className = "event-info";
+    info.style.flex = "1";
+
+    const nm = document.createElement("div");
+    nm.className = "event-name";
+    nm.style.display = "flex";
+    nm.style.alignItems = "center";
+    nm.style.gap = "6px";
+    nm.appendChild(makeSeverityBadge(a.severity));
+    const fnSpan = document.createElement("span");
+    fnSpan.textContent = a.filename;   // safe
+    nm.appendChild(fnSpan);
+
+    const tmEl = document.createElement("div");
+    tmEl.className = "event-time";
+    tmEl.textContent = a.created_at + "  ·  " + a.alert_type;
+
+    info.appendChild(nm);
+    info.appendChild(tmEl);
+    item.appendChild(dot);
+    item.appendChild(info);
+    tl.appendChild(item);
+  });
+}
+
+function openAlertModal(a) {
+  const content = document.getElementById("alertDetailContent");
+  const actions = document.getElementById("alertDetailActions");
+  if (!content || !actions) return;
+  content.innerHTML = "";
+  actions.innerHTML = "";
+
+  const rows = [
+    ["Severity",   null],
+    ["Type",       null],
+    ["Message",    a.message],
+    ["File",       a.filename],
+    ["Path",       a.filepath],
+    ["Detected",   a.created_at || "—"],
+    ["Old Hash",   a.old_hash || "—"],
+    ["New Hash",   a.new_hash || "—"],
+    ["Status",     a.is_read ? "Read" : "Unread"],
+  ];
+
+  rows.forEach(([label, value]) => {
+    const row = document.createElement("div");
+    row.className = "modal-detail-row";
+    const lbl = document.createElement("span");
+    lbl.className = "modal-detail-label";
+    lbl.textContent = label;
+    const val = document.createElement("div");
+    val.className = "modal-detail-value";
+    if (label === "Severity") val.appendChild(makeSeverityBadge(a.severity));
+    else if (label === "Type") val.appendChild(makeEventBadge(a.alert_type));
+    else { val.textContent = value || "—"; }     // safe
+    row.appendChild(lbl);
+    row.appendChild(val);
+    content.appendChild(row);
+  });
+
+  const closeBtn = document.createElement("button");
+  closeBtn.className = "fg-btn fg-btn-outline";
+  closeBtn.textContent = "Close";
+  closeBtn.addEventListener("click", closeAlertModal);
+
+  if (!a.is_read) {
+    const readBtn = document.createElement("button");
+    readBtn.className = "fg-btn fg-btn-primary";
+    readBtn.innerHTML = '<i class="bi bi-check2 me-1"></i> Mark as Read';
+    readBtn.addEventListener("click", async () => {
+      await markAlertRead(a.id);
+      closeAlertModal();
+    });
+    actions.appendChild(readBtn);
+  }
+  actions.appendChild(closeBtn);
+  document.getElementById("alertDetailModal")?.classList.add("open");
+}
+
+function closeAlertModal() {
+  document.getElementById("alertDetailModal")?.classList.remove("open");
+}
+
+async function markAlertRead(alertId) {
+  try {
+    await apiFetch(`/api/alerts/${alertId}/read`, { method: "POST" });
+    showToast("info", "Alert Dismissed", "Marked as read.");
+    refreshAlerts();
+    refreshAlertBadge();
+  } catch (err) { showToast("error", "Error", err.message); }
+}
+
+async function markAllRead() {
+  try {
+    await apiFetch("/api/alerts/read-all", { method: "POST" });
+    showToast("success", "Done", "All alerts marked as read.");
+    refreshAlerts();
+    refreshAlertBadge();
+  } catch (err) { showToast("error", "Error", err.message); }
+}
+
+function severityColor(sev) {
+  return { CRITICAL: "var(--fg-modified)", HIGH: "#f97316", MEDIUM: "var(--fg-deleted)", LOW: "var(--fg-text-muted)" }[sev] || "var(--fg-text-muted)";
+}
+
+function makeSeverityBadge(sev) {
+  const span = document.createElement("span");
+  const cls  = { CRITICAL: "badge-modified", HIGH: "badge-deleted", MEDIUM: "badge-rebaselined", LOW: "badge-removed" };
+  span.className   = "fg-badge " + (cls[sev] || "badge-removed");
+  span.textContent = sev;    // safe
+  return span;
+}
+
+function makeErrorCard(msg) {
+  const c = document.createElement("div");
+  c.className = "fg-card";
+  const p = document.createElement("p");
+  p.style.color = "var(--fg-modified)";
+  p.style.padding = "20px";
+  p.textContent = msg;    // safe
+  c.appendChild(p);
+  return c;
+}
+
+
+/* ============================================================
+   11. Settings page
+   ============================================================ */
+function initSettings() {
+  loadSettings();
+
+  // Sync CSS toggle appearance when checkbox changes
+  const cb = document.getElementById("browserNotifToggle");
+  if (cb) cb.addEventListener("change", syncToggleUI);
+}
+
+async function loadSettings() {
+  try {
+    const s = await apiFetch("/api/settings");
+
+    const inp = document.getElementById("scanIntervalInput");
+    if (inp) { inp.value = s.scan_interval; inp.min = s.scan_interval_min; inp.max = s.scan_interval_max; }
+
+    const hintEl = document.getElementById("intervalHint");
+    if (hintEl) hintEl.textContent = `Range: ${s.scan_interval_min} – ${s.scan_interval_max} seconds. Changes take effect immediately.`;
+
+    setText("lastScanDisplay", s.last_scan_time || "Not yet scanned");
+    setText("nextScanDisplay", s.next_run_time  || (s.scheduler_running ? "Pending…" : "Scheduler stopped"));
+    setText("monitorRootDisplay", s.monitor_root || "—");
+
+    const dot  = document.getElementById("schedulerDot");
+    const stxt = document.getElementById("schedulerStatusText");
+    if (dot && stxt) {
+      dot.className = s.scheduler_running ? "status-dot" : "status-dot alert";
+      stxt.textContent = s.scheduler_running ? "Running" : "Stopped";
+    }
+
+    const cb = document.getElementById("browserNotifToggle");
+    if (cb) { cb.checked = s.browser_notifications; syncToggleUI(); }
+
+    updatePermStatus();
+  } catch (err) {
+    setFeedback(document.getElementById("settingsFeedback"), "error", "Failed to load settings: " + err.message);
+  }
+}
+
+async function saveScanInterval() {
+  const inp = document.getElementById("scanIntervalInput");
+  const fb  = document.getElementById("settingsFeedback");
+  if (!inp) return;
+  const val = parseInt(inp.value, 10);
+  if (isNaN(val)) { setFeedback(fb, "error", "Please enter a valid number."); return; }
+  try {
+    const data = await apiFetch("/api/settings", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ scan_interval: val }),
+    });
+    setFeedback(fb, "success", data.message);
+    showToast("success", "Settings Saved", data.message);
+    loadSettings();
+  } catch (err) { setFeedback(fb, "error", err.message); }
+}
+
+async function saveBrowserNotif() {
+  const cb  = document.getElementById("browserNotifToggle");
+  const enabled = cb?.checked || false;
+  syncToggleUI();
+
+  if (enabled) {
+    // Request browser permission only when user explicitly enables it
+    if (typeof Notification !== "undefined" && Notification.permission === "default") {
+      const perm = await Notification.requestPermission();
+      if (perm !== "granted") {
+        cb.checked = false;
+        syncToggleUI();
+        showToast("warning", "Permission Denied", "Browser notifications require permission.");
+        return;
+      }
+    }
+  }
+
+  try {
+    await apiFetch("/api/settings", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ browser_notifications: enabled }),
+    });
+    updatePermStatus();
+  } catch (err) { showToast("error", "Error", err.message); }
+}
+
+function syncToggleUI() {
+  const cb    = document.getElementById("browserNotifToggle");
+  const track = document.getElementById("toggleTrack");
+  const thumb = document.getElementById("toggleThumb");
+  if (!cb || !track || !thumb) return;
+  if (cb.checked) {
+    track.style.background = "var(--fg-cyan)";
+    thumb.style.transform  = "translateX(20px)";
+  } else {
+    track.style.background = "var(--fg-navy-border)";
+    thumb.style.transform  = "translateX(0)";
+  }
+}
+
+function updatePermStatus() {
+  const el = document.getElementById("notifPermStatus");
+  if (!el) return;
+  if (typeof Notification === "undefined") {
+    el.textContent = "Browser notifications are not supported in this browser.";
+    el.style.color = "var(--fg-text-muted)";
+    return;
+  }
+  const perm = Notification.permission;
+  el.style.color = perm === "granted" ? "var(--fg-ok)" : "var(--fg-text-muted)";
+  el.textContent = {
+    granted: "✓ Permission granted — notifications are active.",
+    denied:  "✗ Permission denied in browser settings.",
+    default: "Permission not yet requested.",
+  }[perm] || "";
+}
+
+
+/* ============================================================
+   12. Browser notifications for new CRITICAL/HIGH alerts
+   ============================================================ */
+let _lastAlertCount = -1;
+
+async function checkForNewAlerts() {
+  try {
+    const data  = await apiFetch("/api/alerts/unread-count");
+    const count = data.unread || 0;
+
+    if (_lastAlertCount >= 0 && count > _lastAlertCount) {
+      // New alert(s) arrived since last check — show toast
+      const diff = count - _lastAlertCount;
+      showToast("warning", "New Security Alert",
+        `${diff} new unread alert${diff > 1 ? "s" : ""} detected.`, 6000);
+
+      // Browser notification (only if permission granted and user enabled it)
+      if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+        const pref = await apiFetch("/api/settings").catch(() => ({}));
+        if (pref.browser_notifications) {
+          new Notification("FileGuard Alert", {
+            body: `${diff} new integrity alert${diff > 1 ? "s" : ""} detected.`,
+            icon: "/static/vendor/bootstrap-icons.min.css",    // placeholder
+          });
+        }
+      }
+    }
+    _lastAlertCount = count;
+  } catch (_) {}
+}
+
+// Poll for new alerts every 15 s on all pages
+document.addEventListener("DOMContentLoaded", () => {
+  setTimeout(checkForNewAlerts, 3000);        // initial check after 3s
+  setInterval(checkForNewAlerts, 15000);
+});
+
+
+/* ============================================================
+   Override detectPage() to handle new pages
+   ============================================================ */
+// Re-define detectPage to include the new pages
+function detectPage() {
+  if (document.getElementById("donutChart"))       return "dashboard";
+  if (document.getElementById("filesTable"))       return "files";
+  if (document.getElementById("logsTable"))        return "logs";
+  if (document.getElementById("alertListContainer")) return "alerts";
+  if (document.getElementById("scanIntervalInput")) return "settings";
+  return "";
+}
+
+// Extend the DOMContentLoaded init for new pages
+document.addEventListener("DOMContentLoaded", () => {
+  const page = detectPage();
+  if (page === "alerts")   initAlerts();
+  if (page === "settings") initSettings();
+});
+

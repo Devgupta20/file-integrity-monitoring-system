@@ -35,6 +35,16 @@ class Config:
     # In production always set SECRET_KEY explicitly in your .env file.
     SECRET_KEY = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
 
+    # --- Authorized monitoring root ---
+    # Only files inside this directory (or its subdirectories) may be monitored.
+    # This prevents directory traversal attacks and monitoring of OS system files.
+    # Override with FIMS_MONITOR_ROOT env var to point at a different directory.
+    # The path is resolved to its canonical absolute form at startup.
+    MONITOR_ROOT = os.path.realpath(
+        os.environ.get("FIMS_MONITOR_ROOT")
+        or os.path.join(BASE_DIR, "monitored_files")
+    )
+
     # --- Database ---
     # SQLite file is stored inside the app/database/ folder.
     # Override with DATABASE_URL env var to point at a different database.

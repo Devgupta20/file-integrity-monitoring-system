@@ -20,6 +20,10 @@ API routes (return JSON):
 import os
 from flask import Blueprint, render_template, request, jsonify, redirect, url_for, current_app
 
+# db.session.get() is the SQLAlchemy 2.x preferred replacement for
+# the legacy Query.get() (Model.query.get(id)) pattern.
+# Using it here eliminates LegacyAPIWarning at runtime and in tests.
+
 from app import db
 from app.models import MonitoredFile, EventLog
 from app.monitor.scanner import add_file, scan_all_files
@@ -116,7 +120,8 @@ def api_remove_file(file_id):
     Args:
         file_id (int): Primary key of the MonitoredFile record.
     """
-    monitored = MonitoredFile.query.get(file_id)
+    # db.session.get() is the SQLAlchemy 2.x API; replaces legacy Query.get()
+    monitored = db.session.get(MonitoredFile, file_id)
 
     if not monitored:
         return jsonify({"success": False, "message": "File record not found."}), 404
@@ -146,12 +151,20 @@ def api_rebaseline(file_id):
     Args:
         file_id (int): Primary key of the MonitoredFile record.
     """
-    from app.monitor.scanner import compute_hash
+    from app.monitor.scanner import compute_hash, validate_path
 
-    monitored = MonitoredFile.query.get(file_id)
+    # db.session.get() is the SQLAlchemy 2.x API; replaces legacy Query.get()
+    monitored = db.session.get(MonitoredFile, file_id)
 
     if not monitored:
         return jsonify({"success": False, "message": "File record not found."}), 404
+
+    # Re-validate the stored path is still inside MONITOR_ROOT before hashing.
+    # Protects against a symlink target that has been redirected since registration.
+    monitor_root = current_app.config.get("MONITOR_ROOT")
+    _, auth_error = validate_path(monitored.filepath, monitor_root)
+    if auth_error:
+        return jsonify({"success": False, "message": auth_error}), 400
 
     new_hash = compute_hash(monitored.filepath)
     if new_hash is None:

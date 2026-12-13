@@ -8,8 +8,19 @@ Two tables:
   - EventLog      : stores every integrity event (add, modify, delete, etc.).
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 from app import db
+
+
+def _utcnow():
+    """
+    Return current UTC time as a timezone-aware datetime.
+
+    datetime.utcnow() is deprecated in Python 3.12+; using
+    datetime.now(timezone.utc) is the modern replacement.
+    SQLAlchemy column defaults accept a callable, so we pass this function.
+    """
+    return datetime.now(timezone.utc)
 
 
 class MonitoredFile(db.Model):
@@ -30,7 +41,7 @@ class MonitoredFile(db.Model):
     baseline_hash  = db.Column(db.Text, nullable=False)
     current_hash   = db.Column(db.Text, nullable=True)
     status         = db.Column(db.Text, nullable=False, default="OK")
-    added_at       = db.Column(db.DateTime, default=datetime.utcnow)
+    added_at       = db.Column(db.DateTime, default=_utcnow)
     last_checked   = db.Column(db.DateTime, nullable=True)
 
     def to_dict(self):
@@ -63,7 +74,7 @@ class EventLog(db.Model):
     event_type = db.Column(db.Text, nullable=False)
     old_hash   = db.Column(db.Text, nullable=True)
     new_hash   = db.Column(db.Text, nullable=True)
-    timestamp  = db.Column(db.DateTime, default=datetime.utcnow)
+    timestamp  = db.Column(db.DateTime, default=_utcnow)
 
     def to_dict(self):
         """Return a plain dict so Flask can serialize this to JSON."""

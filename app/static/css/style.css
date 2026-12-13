@@ -1,0 +1,96 @@
+/*
+  style.css
+  ---------
+  Custom styles for the File Integrity Monitoring System.
+  Bootstrap 5 handles most of the layout; this file adds project-specific polish.
+*/
+
+/* ---- Global ---- */
+body {
+  background-color: #f4f6f9;
+  font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+  color: #333;
+}
+
+/* ---- Navbar ---- */
+.navbar-brand {
+  font-size: 1.3rem;
+  letter-spacing: 0.03em;
+}
+
+/* ---- Cards ---- */
+.card {
+  border-radius: 10px;
+}
+
+.card-header {
+  border-radius: 10px 10px 0 0 !important;
+  font-size: 0.95rem;
+}
+
+/* ---- Summary count cards ---- */
+#summaryCards .card {
+  transition: transform 0.15s ease;
+}
+#summaryCards .card:hover {
+  transform: translateY(-3px);
+}
+
+/* ---- Tables ---- */
+.table th {
+  font-size: 0.82rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.table td {
+  font-size: 0.88rem;
+  vertical-align: middle;
+}
+
+/* Hash column – monospace so digits line up */
+.hash-cell {
+  font-family: 'Courier New', Courier, monospace;
+  font-size: 0.78rem;
+  color: #555;
+  word-break: break-all;
+}
+
+/* ---- Status badges ---- */
+.badge-ok       { background-color: #28a745; }
+.badge-modified { background-color: #dc3545; }
+.badge-deleted  { background-color: #ffc107; color: #000; }
+
+/* ---- Buttons ---- */
+.btn {
+  border-radius: 6px;
+}
+
+/* ---- Alert messages ---- */
+.alert {
+  font-size: 0.88rem;
+  border-radius: 8px;
+}
+
+/* ---- Footer ---- */
+footer {
+  margin-top: 2rem;
+  color: #aaa;
+  font-size: 0.8rem;
+}
+
+/* ---- Spinner (used in Scan Now button) ---- */
+.spinner-border-sm {
+  width: 1rem;
+  height: 1rem;
+}
+
+/* ---- Responsive tweaks ---- */
+@media (max-width: 576px) {
+  .hash-cell {
+    max-width: 80px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}

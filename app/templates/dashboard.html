@@ -1,0 +1,127 @@
+{% extends "base.html" %}
+{% block title %}Dashboard{% endblock %}
+
+{% block content %}
+<div class="row g-4">
+
+  <!-- ===== Page Header ===== -->
+  <div class="col-12">
+    <div class="d-flex align-items-center justify-content-between flex-wrap gap-2">
+      <div>
+        <h2 class="mb-0 fw-bold">
+          <i class="bi bi-speedometer2 text-success"></i> Dashboard
+        </h2>
+        <p class="text-muted mb-0 small">
+          Monitoring file integrity with SHA-256 hashing
+        </p>
+      </div>
+      <!-- Scan Now button – triggers an immediate scan via the API -->
+      <button class="btn btn-success" id="scanNowBtn" onclick="scanNow()">
+        <i class="bi bi-search"></i> Scan Now
+      </button>
+    </div>
+    <!-- Alert box shown after Scan Now completes -->
+    <div id="scanAlert" class="alert mt-3 d-none" role="alert"></div>
+  </div>
+
+  <!-- ===== Summary Cards ===== -->
+  <div class="col-12">
+    <div class="row g-3" id="summaryCards">
+      <!-- Cards are injected by JavaScript after fetching /api/status -->
+      <div class="col-md-3">
+        <div class="card text-center border-0 shadow-sm">
+          <div class="card-body">
+            <div class="fs-1 fw-bold text-primary" id="countTotal">—</div>
+            <div class="text-muted small">Total Monitored</div>
+          </div>
+        </div>
+      </div>
+      <div class="col-md-3">
+        <div class="card text-center border-0 shadow-sm">
+          <div class="card-body">
+            <div class="fs-1 fw-bold text-success" id="countOK">—</div>
+            <div class="text-muted small">OK</div>
+          </div>
+        </div>
+      </div>
+      <div class="col-md-3">
+        <div class="card text-center border-0 shadow-sm">
+          <div class="card-body">
+            <div class="fs-1 fw-bold text-danger" id="countModified">—</div>
+            <div class="text-muted small">Modified</div>
+          </div>
+        </div>
+      </div>
+      <div class="col-md-3">
+        <div class="card text-center border-0 shadow-sm">
+          <div class="card-body">
+            <div class="fs-1 fw-bold text-warning" id="countDeleted">—</div>
+            <div class="text-muted small">Deleted</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== Add File Form ===== -->
+  <div class="col-12">
+    <div class="card shadow-sm">
+      <div class="card-header bg-dark text-white fw-semibold">
+        <i class="bi bi-file-earmark-plus"></i> Add File to Watchlist
+      </div>
+      <div class="card-body">
+        <div class="input-group">
+          <input
+            type="text"
+            id="filepathInput"
+            class="form-control"
+            placeholder="Enter absolute file path, e.g. C:\Users\student\report.txt"
+          />
+          <button class="btn btn-primary" onclick="addFile()">
+            <i class="bi bi-plus-circle"></i> Add
+          </button>
+        </div>
+        <div id="addAlert" class="alert mt-2 d-none" role="alert"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== Monitored Files Table ===== -->
+  <div class="col-12">
+    <div class="card shadow-sm">
+      <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center">
+        <span class="fw-semibold">
+          <i class="bi bi-files"></i> Monitored Files
+        </span>
+        <!-- Auto-refresh badge -->
+        <span class="badge bg-secondary" id="lastRefresh">Auto-refreshing every 10s</span>
+      </div>
+      <div class="card-body p-0">
+        <div class="table-responsive">
+          <table class="table table-hover mb-0" id="filesTable">
+            <thead class="table-dark">
+              <tr>
+                <th>File Name</th>
+                <th>Status</th>
+                <th>Baseline Hash</th>
+                <th>Current Hash</th>
+                <th>Last Checked</th>
+                <th class="text-center">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="filesTableBody">
+              <!-- Rows inserted by JavaScript -->
+              <tr>
+                <td colspan="6" class="text-center text-muted py-4">
+                  Loading…
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</div><!-- /row -->
+{% endblock %}

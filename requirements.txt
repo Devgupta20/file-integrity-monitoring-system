@@ -4,6 +4,7 @@ APScheduler==3.10.4
 Werkzeug==3.0.3
 fpdf2==2.9.0
 fonttools==4.69.1
-# Pillow is an optional fpdf2 dependency required only for image embedding.
-# Our PDF reports contain no images, so Pillow is not needed.
-# Install separately if image support is required: pip install pillow
+# fpdf2 declares Pillow as a dependency for optional image embedding.
+# FileGuard PDF reports contain no images; Pillow is included here so
+# pip check passes on CI. It has no effect on report generation.
+Pillow

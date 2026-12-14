@@ -237,6 +237,7 @@ to `127.0.0.1` only — it is not reachable from other machines.
 | `/logs` | Event audit trail with search and type filter |
 | `/alerts` | Security alert center — severity filters, read/unread, timeline |
 | `/settings` | Scan interval, scheduler status, browser notification preferences |
+| `/reports` | Download PDF or CSV integrity report |
 
 ---
 
@@ -343,6 +344,7 @@ The 2 skipped tests require symlink creation privileges unavailable on standard 
 
 ## 🗺️ Roadmap (Optional Extensions)
 
+- [x] PDF and CSV report export (`/reports`)
 - [ ] Email alerts on `MODIFIED` or `DELETED` events (`smtplib`)
 - [ ] Directory watcher — monitor all files in a folder automatically
 - [ ] CSV export for the event log

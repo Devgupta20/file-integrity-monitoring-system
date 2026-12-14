@@ -388,3 +388,41 @@ def api_settings_post():
         return jsonify({"success": False, "message": "No recognised settings in request body."}), 400
 
     return jsonify({"success": True, "message": "; ".join(changes)})
+
+
+# ===========================================================================
+# Reports page and export routes
+# ===========================================================================
+
+@main.route("/reports")
+def reports():
+    """Render the Reports page."""
+    return render_template("reports.html")
+
+
+@main.route("/api/reports/csv")
+def api_reports_csv():
+    """Generate and stream a CSV integrity report."""
+    from app.reports import generate_csv
+    csv_bytes = generate_csv()
+    from flask import Response
+    ts = __import__("datetime").datetime.utcnow().strftime("%Y%m%d_%H%M%S")
+    return Response(
+        csv_bytes,
+        mimetype="text/csv",
+        headers={"Content-Disposition": f"attachment; filename=fileguard_report_{ts}.csv"},
+    )
+
+
+@main.route("/api/reports/pdf")
+def api_reports_pdf():
+    """Generate and stream a PDF integrity report."""
+    from app.reports import generate_pdf
+    pdf_bytes = generate_pdf()
+    from flask import Response
+    ts = __import__("datetime").datetime.utcnow().strftime("%Y%m%d_%H%M%S")
+    return Response(
+        pdf_bytes,
+        mimetype="application/pdf",
+        headers={"Content-Disposition": f"attachment; filename=fileguard_report_{ts}.pdf"},
+    )

@@ -17,15 +17,12 @@ any disk I/O or database write occurs.  validate_path() uses pathlib.Path.resolv
 to canonicalise the path (eliminating '..', symlinks and Windows junctions), then
 checks that the result sits inside the configured MONITOR_ROOT directory.
 
-This prevents:
-  - Directory traversal  (../../windows/system32/...)
-  - Symlink/junction escapes pointing outside MONITOR_ROOT
-  - Null-byte injection  (rejected by pathlib before resolve())
-  - Monitoring of OS system files, user home files or any path
-    outside the explicitly authorised directory tree
-
-The MONITOR_ROOT defaults to the project's own monitored_files/ directory and
-can be overridden via the FIMS_MONITOR_ROOT environment variable.
+ALERT CREATION
+--------------
+scan_all_files() creates SecurityAlert and FileHistory records alongside the
+existing EventLog entries when a change is detected.  Duplicate alerts are
+prevented: if an unresolved (is_read=False) alert already exists for the same
+(filepath, alert_type) pair, no new alert is created for that incident.
 """
 
 import hashlib
@@ -34,79 +31,131 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 
-# ---------------------------------------------------------------------------
-# Helper: timezone-aware UTC "now"
-# ---------------------------------------------------------------------------
 def _utcnow():
-    """
-    Return the current UTC time as a timezone-aware datetime.
-
-    datetime.utcnow() is deprecated in Python 3.12+.
-    datetime.now(timezone.utc) is the modern, preferred replacement.
-    """
+    """Return the current UTC time as a timezone-aware datetime."""
     return datetime.now(timezone.utc)
 
 
 # ---------------------------------------------------------------------------
-# validate_path — the security gate for all file operations
+# Severity classification
+# ---------------------------------------------------------------------------
+def classify_severity(event_type):
+    """
+    Map an event type to a SecurityAlert severity level.
+
+    Classification rules (see SecurityAlert docstring for full rationale):
+      DELETED   → CRITICAL  (complete loss of monitored asset)
+      MODIFIED  → HIGH      (potential tampering or unauthorised change)
+      RESTORED  → MEDIUM    (hash back to baseline — may indicate rollback)
+      others    → LOW
+    """
+    return {
+        "DELETED":  "CRITICAL",
+        "MODIFIED": "HIGH",
+        "RESTORED": "MEDIUM",
+    }.get(event_type, "LOW")
+
+
+def _alert_message(event_type, filename):
+    """Return a human-readable alert description."""
+    msgs = {
+        "DELETED":  f"File '{filename}' has been deleted from disk.",
+        "MODIFIED": f"File '{filename}' hash does not match the trusted baseline.",
+        "RESTORED": f"File '{filename}' hash has returned to its baseline value.",
+    }
+    return msgs.get(event_type, f"Integrity event '{event_type}' detected for '{filename}'.")
+
+
+def _ensure_alert(db, filepath, filename, event_type, old_hash, new_hash, force=False):
+    """
+    Create a SecurityAlert only if no unresolved alert already exists
+    for this (filepath, alert_type) pair — unless force=True.
+
+    force=True is used when is_new_incident detected a genuine content change
+    (hash B → hash C) so we always record the new event, even if an older
+    unread alert for the same type still exists.
+
+    Returns True if a new alert was created, False if a duplicate was skipped.
+    """
+    from app.models import SecurityAlert
+
+    if not force:
+        existing = (
+            SecurityAlert.query
+            .filter_by(filepath=filepath, alert_type=event_type, is_read=False)
+            .first()
+        )
+        if existing:
+            return False   # duplicate — skip
+
+    severity = classify_severity(event_type)
+    alert = SecurityAlert(
+        filepath=filepath,
+        filename=filename,
+        alert_type=event_type,
+        severity=severity,
+        message=_alert_message(event_type, filename),
+        old_hash=old_hash,
+        new_hash=new_hash,
+        is_read=False,
+    )
+    db.session.add(alert)
+    return True
+
+
+def _add_history(db, filepath, filename, event_type, old_hash, new_hash):
+    """Write one FileHistory record for each detected change."""
+    from app.models import FileHistory
+
+    db.session.add(FileHistory(
+        filepath=filepath,
+        filename=filename,
+        event_type=event_type,
+        severity=classify_severity(event_type),
+        old_hash=old_hash,
+        new_hash=new_hash,
+        classification="unclassified",
+        notes=None,
+    ))
+
+
+# ---------------------------------------------------------------------------
+# validate_path
 # ---------------------------------------------------------------------------
 def validate_path(filepath, monitor_root):
     """
     Check that filepath is a regular file inside monitor_root.
 
-    Uses pathlib.Path.resolve() to canonicalise the path.  resolve() calls
-    the OS to expand symlinks and Windows junctions, so the result is the
-    real on-disk location.  We then verify that this real location sits
-    under monitor_root with a simple string-prefix check on the resolved
-    paths.
-
     Args:
-        filepath    (str | Path): The path supplied by the user.
-        monitor_root (str | Path): The authorised root directory
-                                   (from app.config["MONITOR_ROOT"]).
+        filepath     (str | Path): Path supplied by the user.
+        monitor_root (str | Path): Authorised root directory.
 
     Returns:
-        (pathlib.Path, None)         — resolved canonical path if valid.
-        (None, error_message_str)    — None plus a human-readable reason
-                                       if the path is invalid or unauthorised.
+        (pathlib.Path, None)       — resolved canonical path if valid.
+        (None, error_message_str)  — None + reason if invalid/unauthorised.
     """
-    # --- Step 1: null-byte check ---
-    # Null bytes in a path string can confuse C-level OS calls on some
-    # platforms.  Reject them before we touch the filesystem.
     raw = str(filepath)
     if "\x00" in raw:
         return None, "File path contains invalid characters."
 
-    # --- Step 2: resolve to canonical absolute path ---
-    # Path.resolve() on a non-existent path behaves differently on
-    # Python 3.5 vs 3.6+.  On 3.6+ with strict=False (the default),
-    # it resolves as much as possible without raising FileNotFoundError.
-    # We use strict=False here and check existence ourselves afterwards.
     try:
         resolved = Path(raw).resolve()
         root     = Path(monitor_root).resolve()
     except (ValueError, OSError) as exc:
         return None, f"Invalid file path: {exc}"
 
-    # --- Step 3: authorisation check (must be inside MONITOR_ROOT) ---
-    # We compare string representations of resolved paths.
-    # We append os.sep to root to avoid false prefix matches
-    # e.g. /tmp/monitored_files2 matching /tmp/monitored_files
     root_str     = str(root)
     resolved_str = str(resolved)
-
     inside = (
-        resolved_str == root_str                              # exact root (edge case)
-        or resolved_str.startswith(root_str + os.sep)        # inside root
+        resolved_str == root_str
+        or resolved_str.startswith(root_str + os.sep)
     )
-
     if not inside:
         return None, (
             "Access denied: file is outside the authorised monitoring directory. "
             f"Only files under '{root_str}' may be monitored."
         )
 
-    # --- Step 4: must be a regular file (not a directory, device, etc.) ---
     if not resolved.is_file():
         return None, f"File not found or is not a regular file: {resolved}"
 
@@ -114,56 +163,45 @@ def validate_path(filepath, monitor_root):
 
 
 # ---------------------------------------------------------------------------
-# compute_hash — pure function, no Flask context required
+# compute_hash
 # ---------------------------------------------------------------------------
 def compute_hash(filepath):
     """
-    Compute the SHA-256 hash of a file.
-
-    The file is read in 8 KB chunks so large files don't use too much memory.
-    This function performs NO authorisation check — always call validate_path()
-    before calling compute_hash() on user-supplied input.
+    Compute the SHA-256 hash of a file (8 KB chunked read).
 
     Returns:
-        str  - 64-character lowercase hex digest on success.
-        None - if the file cannot be read (deleted, permission denied, etc.).
+        str  — 64-char lowercase hex digest on success.
+        None — if the file cannot be read.
     """
     sha256 = hashlib.sha256()
-
     try:
         with open(filepath, "rb") as f:
-            # Read the file in 8192-byte (8 KB) blocks
             for chunk in iter(lambda: f.read(8192), b""):
                 sha256.update(chunk)
         return sha256.hexdigest()
     except (FileNotFoundError, PermissionError, OSError):
-        # Return None so the caller can handle the missing/unreadable file case
         return None
 
 
 # ---------------------------------------------------------------------------
-# add_file — register a file and capture its baseline hash
+# add_file
 # ---------------------------------------------------------------------------
 def add_file(filepath):
     """
-    Add a file to the FIMS watchlist.
+    Add a file to the FileGuard watchlist.
 
     Steps:
-      1. Validate the path is inside MONITOR_ROOT (security gate).
-      2. Check the file is not already monitored.
-      3. Compute its SHA-256 hash as the baseline.
-      4. Save a MonitoredFile record and log an ADDED event.
+      1. validate_path() — security gate.
+      2. Duplicate check.
+      3. compute_hash() — capture baseline.
+      4. Write MonitoredFile + EventLog records.
 
-    Returns:
-        (True,  success_message)  on success
-        (False, error_message)    on failure
+    Returns: (True, success_msg) | (False, error_msg)
     """
-    # Import here to avoid circular imports at module load time
     from flask import current_app
     from app import db
     from app.models import MonitoredFile, EventLog
 
-    # --- Security gate: resolve and authorise the path ---
     monitor_root = current_app.config.get("MONITOR_ROOT")
     resolved, error = validate_path(filepath, monitor_root)
     if error:
@@ -171,60 +209,52 @@ def add_file(filepath):
 
     canonical = str(resolved)
 
-    # --- Duplicate check ---
     existing = MonitoredFile.query.filter_by(filepath=canonical).first()
     if existing:
         return False, f"File is already being monitored: {canonical}"
 
-    # --- Hash computation ---
     baseline_hash = compute_hash(canonical)
     if baseline_hash is None:
         return False, f"Could not read file: {canonical}"
 
-    # --- Database write ---
-    new_file = MonitoredFile(
+    db.session.add(MonitoredFile(
         filepath=canonical,
         filename=resolved.name,
         baseline_hash=baseline_hash,
         current_hash=baseline_hash,
         status="OK",
-    )
-    db.session.add(new_file)
-
-    log_entry = EventLog(
+    ))
+    db.session.add(EventLog(
         filepath=canonical,
         event_type="ADDED",
         old_hash=None,
         new_hash=baseline_hash,
-    )
-    db.session.add(log_entry)
+    ))
     db.session.commit()
-
     return True, f"Now monitoring: {canonical}"
 
 
 # ---------------------------------------------------------------------------
-# scan_all_files — periodic integrity check called by the scheduler
+# scan_all_files
 # ---------------------------------------------------------------------------
 def scan_all_files(app):
     """
-    Scan every file in the watchlist and detect integrity changes.
+    Scan every monitored file and detect integrity changes.
 
-    Called by the background scheduler AND by the /api/scan-now endpoint.
+    Called by the APScheduler background thread AND by /api/scan-now.
 
-    For each monitored file:
-      - If the stored path is now outside MONITOR_ROOT (e.g. MONITOR_ROOT
-        was reconfigured), skip it and mark it DELETED for safety.
-      - If the file still exists: compare its current hash to the baseline.
-          Match   → status = OK
-          Mismatch → status = MODIFIED, log a MODIFIED event
-      - If the file is gone: status = DELETED, log a DELETED event
+    For every monitored file:
+      - Re-validate the stored path against MONITOR_ROOT.
+      - Compute the current SHA-256 hash.
+      - Compare against the baseline_hash.
+      - Write EventLog, SecurityAlert and FileHistory records as needed.
+      - Duplicate alert prevention: skip creating a new SecurityAlert if an
+        unresolved (is_read=False) alert already exists for the same incident.
 
-    The app context is pushed here so the scheduler thread can safely
-    access the database and app.config.
+    Also updates AppSetting("last_scan_time") after every successful scan.
     """
     from app import db
-    from app.models import MonitoredFile, EventLog
+    from app.models import MonitoredFile, EventLog, AppSetting
 
     with app.app_context():
         monitor_root = app.config.get("MONITOR_ROOT")
@@ -233,12 +263,10 @@ def scan_all_files(app):
         for monitored in files:
             now = _utcnow()
 
-            # Re-validate the stored path on every scan.
-            # This catches files that were added under one MONITOR_ROOT and
-            # the config was later changed, or symlink targets that now escape.
+            # Re-validate on every scan (catches reconfigured MONITOR_ROOT or
+            # symlink targets that now escape the authorised directory).
             _, auth_error = validate_path(monitored.filepath, monitor_root)
             if auth_error:
-                # Path is no longer authorised — treat as deleted for safety.
                 if monitored.status != "DELETED":
                     db.session.add(EventLog(
                         filepath=monitored.filepath,
@@ -246,6 +274,10 @@ def scan_all_files(app):
                         old_hash=monitored.current_hash,
                         new_hash=None,
                     ))
+                    _ensure_alert(db, monitored.filepath, monitored.filename,
+                                  "DELETED", monitored.current_hash, None)
+                    _add_history(db, monitored.filepath, monitored.filename,
+                                 "DELETED", monitored.current_hash, None)
                 monitored.status = "DELETED"
                 monitored.current_hash = None
                 monitored.last_checked = now
@@ -262,22 +294,55 @@ def scan_all_files(app):
                         old_hash=monitored.current_hash,
                         new_hash=None,
                     ))
+                    _ensure_alert(db, monitored.filepath, monitored.filename,
+                                  "DELETED", monitored.current_hash, None)
+                    _add_history(db, monitored.filepath, monitored.filename,
+                                 "DELETED", monitored.current_hash, None)
                 monitored.status = "DELETED"
                 monitored.current_hash = None
                 monitored.last_checked = now
 
             else:
+                # Capture the hash from the PREVIOUS scan before overwriting it.
+                # This is the value we compare against to detect new content changes.
+                prev_hash = monitored.current_hash
                 monitored.current_hash = current_hash
                 monitored.last_checked = now
 
                 if current_hash != monitored.baseline_hash:
-                    if monitored.status != "MODIFIED":
+                    # Determine whether this is a new incident or the same one.
+                    #
+                    # A new incident occurs when the file's actual content has
+                    # changed since the last scan (hash B → hash C), regardless of
+                    # whether the previous alert was read or unread.  We compare
+                    # current_hash against prev_hash (captured before this loop
+                    # updated monitored.current_hash).
+                    #
+                    # Duplicate-alert scenario (same incident, suppress):
+                    #   last_scan: hash B   current: hash B   → no new alert
+                    #
+                    # New-incident scenario (create alert + history):
+                    #   last_scan: hash A   current: hash B   → status transition
+                    #   last_scan: hash B   current: hash C   → content changed again
+                    is_new_incident = (
+                        monitored.status != "MODIFIED"   # status transition
+                        or current_hash != prev_hash     # content changed again
+                    )
+                    # force=True when content changed again (B→C): always create
+                    # the alert/history even if an older unread alert exists.
+                    force_new = (monitored.status == "MODIFIED" and current_hash != prev_hash)
+                    if is_new_incident:
                         db.session.add(EventLog(
                             filepath=monitored.filepath,
                             event_type="MODIFIED",
                             old_hash=monitored.baseline_hash,
                             new_hash=current_hash,
                         ))
+                        _ensure_alert(db, monitored.filepath, monitored.filename,
+                                      "MODIFIED", monitored.baseline_hash, current_hash,
+                                      force=force_new)
+                        _add_history(db, monitored.filepath, monitored.filename,
+                                     "MODIFIED", monitored.baseline_hash, current_hash)
                     monitored.status = "MODIFIED"
                 else:
                     if monitored.status != "OK":
@@ -287,6 +352,13 @@ def scan_all_files(app):
                             old_hash=monitored.baseline_hash,
                             new_hash=current_hash,
                         ))
+                        _ensure_alert(db, monitored.filepath, monitored.filename,
+                                      "RESTORED", monitored.baseline_hash, current_hash)
+                        _add_history(db, monitored.filepath, monitored.filename,
+                                     "RESTORED", monitored.baseline_hash, current_hash)
                     monitored.status = "OK"
 
         db.session.commit()
+
+        # Record last scan timestamp for the Settings page
+        AppSetting.set("last_scan_time", _utcnow().strftime("%Y-%m-%d %H:%M:%S"))

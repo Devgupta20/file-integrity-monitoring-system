@@ -201,3 +201,15 @@ def scan_now(client):
 def get_logs(client):
     """GET /api/logs and return the parsed JSON list."""
     return client.get("/api/logs").get_json()
+
+
+def get_alerts(client, **params):
+    """GET /api/alerts with optional query params and return JSON list."""
+    qs = "&".join(f"{k}={v}" for k, v in params.items())
+    url = "/api/alerts" + (f"?{qs}" if qs else "")
+    return client.get(url).get_json()
+
+
+def get_unread_count(client):
+    """GET /api/alerts/unread-count and return the integer count."""
+    return client.get("/api/alerts/unread-count").get_json().get("unread", 0)

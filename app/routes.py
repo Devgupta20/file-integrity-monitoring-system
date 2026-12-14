@@ -1,85 +1,96 @@
 """
 app/routes.py
 -------------
-All Flask URL routes for FIMS.
+All Flask URL routes for FileGuard.
 
-Page routes:
-  GET  /              -> redirect to /dashboard
-  GET  /dashboard     -> main monitoring dashboard
-  GET  /logs          -> event log page
+PAGE ROUTES
+  GET  /                      -> redirect to /dashboard
+  GET  /dashboard             -> live stats and charts
+  GET  /files                 -> file management
+  GET  /logs                  -> event audit log
+  GET  /alerts                -> security alert center     (NEW)
+  GET  /settings              -> monitoring settings       (NEW)
 
-API routes (return JSON):
-  POST /api/add-file            -> add a file to the watchlist
-  POST /api/remove-file/<id>    -> remove a file from the watchlist
-  POST /api/rebaseline/<id>     -> accept current hash as new baseline
-  POST /api/scan-now            -> run an immediate scan
-  GET  /api/status              -> list all monitored files
-  GET  /api/logs                -> list recent event log entries
+API ROUTES — existing
+  GET  /api/status            -> list monitored files
+  GET  /api/logs              -> last 100 event log entries
+  GET  /api/config            -> safe config (monitor_root, scan_interval)
+  POST /api/add-file          -> register a file
+  POST /api/remove-file/<id>  -> stop monitoring a file
+  POST /api/rebaseline/<id>   -> accept current hash as new baseline
+  POST /api/scan-now          -> trigger immediate scan
+
+API ROUTES — new
+  GET  /api/alerts            -> list alerts (filterable)
+  POST /api/alerts/<id>/read  -> mark one alert as read
+  POST /api/alerts/read-all   -> mark all alerts as read
+  GET  /api/alerts/unread-count -> badge count for topbar
+  GET  /api/file-history/<id> -> change history for one monitored file
+  POST /api/file-history/<id>/note -> save investigation note + classification
+  GET  /api/settings          -> read current settings
+  POST /api/settings          -> update scan interval and browser notification pref
 """
 
 import os
 from flask import Blueprint, render_template, request, jsonify, redirect, url_for, current_app
 
-# db.session.get() is the SQLAlchemy 2.x preferred replacement for
-# the legacy Query.get() (Model.query.get(id)) pattern.
-# Using it here eliminates LegacyAPIWarning at runtime and in tests.
-
 from app import db
-from app.models import MonitoredFile, EventLog
+from app.models import MonitoredFile, EventLog, SecurityAlert, FileHistory, AppSetting
 from app.monitor.scanner import add_file, scan_all_files
 
-# A Blueprint groups related routes; it is registered in app/__init__.py
 main = Blueprint("main", __name__)
 
 
-# ---------------------------------------------------------------------------
-# Page Routes
-# ---------------------------------------------------------------------------
+# ===========================================================================
+# Page routes
+# ===========================================================================
 
 @main.route("/")
 def index():
-    """Redirect the root URL to the dashboard."""
     return redirect(url_for("main.dashboard"))
 
 
 @main.route("/dashboard")
 def dashboard():
-    """Render the main dashboard page (HTML)."""
     return render_template("dashboard.html")
 
 
 @main.route("/files")
 def files():
-    """Render the monitored-files management page (FileGuard UI)."""
     return render_template("files.html")
 
 
 @main.route("/logs")
 def logs():
-    """Render the event log page (HTML)."""
     return render_template("logs.html")
 
 
-# ---------------------------------------------------------------------------
-# API Routes
-# ---------------------------------------------------------------------------
+@main.route("/alerts")
+def alerts():
+    """Render the Security Alert Center page."""
+    return render_template("alerts.html")
+
+
+@main.route("/settings")
+def settings():
+    """Render the Monitoring Settings page."""
+    return render_template("settings.html")
+
+
+# ===========================================================================
+# Existing API routes (unchanged behaviour)
+# ===========================================================================
 
 @main.route("/api/status")
 def api_status():
-    """
-    Return a JSON list of all monitored files and their current status.
-    The dashboard JavaScript polls this endpoint to refresh the table.
-    """
-    files = MonitoredFile.query.order_by(MonitoredFile.added_at.desc()).all()
-    return jsonify([f.to_dict() for f in files])
+    """Return JSON list of all monitored files and their current status."""
+    result = MonitoredFile.query.order_by(MonitoredFile.added_at.desc()).all()
+    return jsonify([f.to_dict() for f in result])
 
 
 @main.route("/api/logs")
 def api_logs():
-    """
-    Return the 100 most recent event log entries as JSON.
-    The logs page JavaScript fetches this to build the log table.
-    """
+    """Return the 100 most recent event log entries."""
     entries = (
         EventLog.query
         .order_by(EventLog.timestamp.desc())
@@ -91,82 +102,43 @@ def api_logs():
 
 @main.route("/api/add-file", methods=["POST"])
 def api_add_file():
-    """
-    Add a file to the monitoring watchlist.
-
-    Expects a JSON body: { "filepath": "/absolute/path/to/file.txt" }
-
-    Returns:
-        200 { "success": true,  "message": "..." }
-        400 { "success": false, "message": "..." }
-    """
+    """Add a file to the monitoring watchlist."""
     data = request.get_json()
-
-    # Input validation
     if not data or "filepath" not in data:
         return jsonify({"success": False, "message": "Missing 'filepath' in request body."}), 400
-
     filepath = data["filepath"].strip()
     if not filepath:
         return jsonify({"success": False, "message": "Filepath cannot be empty."}), 400
-
     success, message = add_file(filepath)
-
-    if success:
-        return jsonify({"success": True, "message": message}), 200
-    else:
-        return jsonify({"success": False, "message": message}), 400
+    return jsonify({"success": success, "message": message}), (200 if success else 400)
 
 
 @main.route("/api/remove-file/<int:file_id>", methods=["POST"])
 def api_remove_file(file_id):
-    """
-    Remove a file from the watchlist (does NOT delete the file from disk).
-
-    Args:
-        file_id (int): Primary key of the MonitoredFile record.
-    """
-    # db.session.get() is the SQLAlchemy 2.x API; replaces legacy Query.get()
+    """Remove a file from the watchlist (does NOT delete the file from disk)."""
     monitored = db.session.get(MonitoredFile, file_id)
-
     if not monitored:
         return jsonify({"success": False, "message": "File record not found."}), 404
-
-    # Log the removal before deleting the record
-    log_entry = EventLog(
+    db.session.add(EventLog(
         filepath=monitored.filepath,
         event_type="REMOVED",
         old_hash=monitored.current_hash,
         new_hash=None,
-    )
-    db.session.add(log_entry)
+    ))
     db.session.delete(monitored)
     db.session.commit()
-
     return jsonify({"success": True, "message": f"Removed: {monitored.filename}"}), 200
 
 
 @main.route("/api/rebaseline/<int:file_id>", methods=["POST"])
 def api_rebaseline(file_id):
-    """
-    Accept the file's current state as the new trusted baseline.
-
-    Useful when a file is intentionally modified and the user wants to
-    clear the MODIFIED alert.
-
-    Args:
-        file_id (int): Primary key of the MonitoredFile record.
-    """
+    """Accept the file's current state as the new trusted baseline."""
     from app.monitor.scanner import compute_hash, validate_path
 
-    # db.session.get() is the SQLAlchemy 2.x API; replaces legacy Query.get()
     monitored = db.session.get(MonitoredFile, file_id)
-
     if not monitored:
         return jsonify({"success": False, "message": "File record not found."}), 404
 
-    # Re-validate the stored path is still inside MONITOR_ROOT before hashing.
-    # Protects against a symlink target that has been redirected since registration.
     monitor_root = current_app.config.get("MONITOR_ROOT")
     _, auth_error = validate_path(monitored.filepath, monitor_root)
     if auth_error:
@@ -176,30 +148,22 @@ def api_rebaseline(file_id):
     if new_hash is None:
         return jsonify({"success": False, "message": "File is not readable or no longer exists."}), 400
 
-    # Log the rebaseline event before updating
-    log_entry = EventLog(
+    db.session.add(EventLog(
         filepath=monitored.filepath,
         event_type="REBASELINED",
         old_hash=monitored.baseline_hash,
         new_hash=new_hash,
-    )
-    db.session.add(log_entry)
-
-    # Update the record
+    ))
     monitored.baseline_hash = new_hash
     monitored.current_hash  = new_hash
     monitored.status        = "OK"
     db.session.commit()
-
     return jsonify({"success": True, "message": f"Re-baselined: {monitored.filename}"}), 200
 
 
 @main.route("/api/scan-now", methods=["POST"])
 def api_scan_now():
-    """
-    Trigger an immediate file scan outside of the automatic schedule.
-    Called when the user clicks 'Scan Now' in the dashboard.
-    """
+    """Trigger an immediate file scan."""
     scan_all_files(current_app._get_current_object())
     return jsonify({"success": True, "message": "Scan complete."}), 200
 
@@ -207,19 +171,220 @@ def api_scan_now():
 @main.route("/api/config")
 def api_config():
     """
-    Return safe, non-sensitive application configuration for the UI.
-
-    Only values the frontend legitimately needs are exposed.
-    SECRET_KEY, DATABASE_URL and other sensitive settings are intentionally
-    excluded from this response.
-
-    Returns JSON:
-      {
-        "monitor_root":    "/absolute/path/to/monitored_files",
-        "scan_interval":   30
-      }
+    Return safe, non-sensitive configuration for the UI.
+    SECRET_KEY, DATABASE_URL and all other sensitive settings are excluded.
     """
     return jsonify({
         "monitor_root":  current_app.config.get("MONITOR_ROOT", ""),
         "scan_interval": current_app.config.get("SCAN_INTERVAL_SECONDS", 30),
     })
+
+
+# ===========================================================================
+# Alert API routes (new)
+# ===========================================================================
+
+@main.route("/api/alerts")
+def api_alerts():
+    """
+    Return alerts, optionally filtered.
+
+    Query params:
+      severity  — CRITICAL | HIGH | MEDIUM | LOW
+      is_read   — true | false
+      limit     — integer (default 100)
+    """
+    q = SecurityAlert.query
+
+    severity = request.args.get("severity", "").upper()
+    if severity in ("CRITICAL", "HIGH", "MEDIUM", "LOW"):
+        q = q.filter_by(severity=severity)
+
+    is_read_param = request.args.get("is_read", "")
+    if is_read_param == "true":
+        q = q.filter_by(is_read=True)
+    elif is_read_param == "false":
+        q = q.filter_by(is_read=False)
+
+    try:
+        limit = int(request.args.get("limit", 100))
+        limit = max(1, min(limit, 500))
+    except (ValueError, TypeError):
+        limit = 100
+
+    entries = q.order_by(SecurityAlert.created_at.desc()).limit(limit).all()
+    return jsonify([a.to_dict() for a in entries])
+
+
+@main.route("/api/alerts/unread-count")
+def api_alerts_unread_count():
+    """Return the count of unread alerts for the topbar badge."""
+    count = SecurityAlert.query.filter_by(is_read=False).count()
+    return jsonify({"unread": count})
+
+
+@main.route("/api/alerts/<int:alert_id>/read", methods=["POST"])
+def api_alert_mark_read(alert_id):
+    """Mark a single alert as read."""
+    alert = db.session.get(SecurityAlert, alert_id)
+    if not alert:
+        return jsonify({"success": False, "message": "Alert not found."}), 404
+    alert.is_read = True
+    db.session.commit()
+    return jsonify({"success": True})
+
+
+@main.route("/api/alerts/read-all", methods=["POST"])
+def api_alerts_read_all():
+    """Mark all unread alerts as read."""
+    SecurityAlert.query.filter_by(is_read=False).update({"is_read": True})
+    db.session.commit()
+    return jsonify({"success": True})
+
+
+# ===========================================================================
+# File history API routes (new)
+# ===========================================================================
+
+@main.route("/api/file-history/<int:file_id>")
+def api_file_history(file_id):
+    """
+    Return the change history for a monitored file.
+
+    Args:
+        file_id: Primary key of the MonitoredFile record.
+    """
+    monitored = db.session.get(MonitoredFile, file_id)
+    if not monitored:
+        return jsonify({"success": False, "message": "File record not found."}), 404
+
+    history = (
+        FileHistory.query
+        .filter_by(filepath=monitored.filepath)
+        .order_by(FileHistory.created_at.desc())
+        .limit(50)
+        .all()
+    )
+    return jsonify({
+        "file":    monitored.to_dict(),
+        "history": [h.to_dict() for h in history],
+    })
+
+
+@main.route("/api/file-history/<int:history_id>/note", methods=["POST"])
+def api_file_history_note(history_id):
+    """
+    Save investigation note and classification for a FileHistory entry.
+
+    Expects JSON body:
+      { "classification": "expected|unexpected|unclassified", "notes": "..." }
+
+    Classification does NOT modify baseline_hash or current_hash.
+    """
+    data = request.get_json()
+    if not data:
+        return jsonify({"success": False, "message": "Missing request body."}), 400
+
+    entry = db.session.get(FileHistory, history_id)
+    if not entry:
+        return jsonify({"success": False, "message": "History entry not found."}), 404
+
+    classification = data.get("classification", "").lower()
+    if classification not in ("expected", "unexpected", "unclassified"):
+        return jsonify({"success": False, "message": "Invalid classification value."}), 400
+
+    # notes is optional free text; truncate to 1000 chars for safety
+    notes = str(data.get("notes", "") or "")[:1000]
+
+    entry.classification = classification
+    entry.notes = notes if notes else None
+    db.session.commit()
+    return jsonify({"success": True, "entry": entry.to_dict()})
+
+
+# ===========================================================================
+# Settings API routes (new)
+# ===========================================================================
+
+_SCAN_INTERVAL_MIN = 5      # seconds
+_SCAN_INTERVAL_MAX = 3600   # seconds (1 hour)
+
+
+@main.route("/api/settings")
+def api_settings_get():
+    """
+    Return current settings including live scheduler status.
+
+    Never exposes SECRET_KEY, DATABASE_URL or any sensitive value.
+    """
+    from app.monitor.scheduler import get_scheduler_status
+
+    scan_interval = int(
+        AppSetting.get("scan_interval_seconds")
+        or current_app.config.get("SCAN_INTERVAL_SECONDS", 30)
+    )
+    browser_notif = AppSetting.get("browser_notifications", "false")
+    last_scan     = AppSetting.get("last_scan_time", None)
+    sched_status  = get_scheduler_status(current_app._get_current_object())
+
+    return jsonify({
+        "scan_interval":          scan_interval,
+        "scan_interval_min":      _SCAN_INTERVAL_MIN,
+        "scan_interval_max":      _SCAN_INTERVAL_MAX,
+        "browser_notifications":  browser_notif == "true",
+        "last_scan_time":         last_scan,
+        "scheduler_running":      sched_status["running"],
+        "next_run_time":          sched_status["next_run_time"],
+        "monitor_root":           current_app.config.get("MONITOR_ROOT", ""),
+    })
+
+
+@main.route("/api/settings", methods=["POST"])
+def api_settings_post():
+    """
+    Update scan interval and/or browser notification preference.
+
+    Expects JSON body (all fields optional):
+      {
+        "scan_interval":         integer (seconds, 5–3600),
+        "browser_notifications": bool
+      }
+
+    scan_interval change is applied to the live scheduler immediately
+    without restarting it or creating a duplicate instance.
+    """
+    from app.monitor.scheduler import reschedule
+
+    data = request.get_json()
+    if not data:
+        return jsonify({"success": False, "message": "Missing request body."}), 400
+
+    changes = []
+
+    # --- scan_interval ---
+    if "scan_interval" in data:
+        try:
+            new_interval = int(data["scan_interval"])
+        except (ValueError, TypeError):
+            return jsonify({"success": False, "message": "scan_interval must be an integer."}), 400
+
+        if not (_SCAN_INTERVAL_MIN <= new_interval <= _SCAN_INTERVAL_MAX):
+            return jsonify({
+                "success": False,
+                "message": f"scan_interval must be between {_SCAN_INTERVAL_MIN} and {_SCAN_INTERVAL_MAX} seconds.",
+            }), 400
+
+        AppSetting.set("scan_interval_seconds", new_interval)
+        reschedule(current_app._get_current_object(), new_interval)
+        changes.append(f"Scan interval set to {new_interval}s")
+
+    # --- browser_notifications ---
+    if "browser_notifications" in data:
+        val = bool(data["browser_notifications"])
+        AppSetting.set("browser_notifications", "true" if val else "false")
+        changes.append(f"Browser notifications {'enabled' if val else 'disabled'}")
+
+    if not changes:
+        return jsonify({"success": False, "message": "No recognised settings in request body."}), 400
+
+    return jsonify({"success": True, "message": "; ".join(changes)})

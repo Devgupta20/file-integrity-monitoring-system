@@ -12,15 +12,49 @@ FileGuard uses **SHA-256 hashing** to detect unauthorized changes to local files
 | Feature | Description |
 |---|---|
 | **Dark Navy UI** | Professional cybersecurity theme with cyan accent colours |
-| **Collapsible Sidebar** | Persistent navigation that collapses to icons on desktop, slides in on mobile |
+| **Collapsible Sidebar** | Persistent navigation including Alerts and Settings links |
 | **Stat Cards** | Live counts for Total, Secure, Modified, Deleted files and Integrity % |
 | **Integrity Score** | Percentage of files with matching hashes, with animated progress bar |
 | **Donut Chart** | Real-time file status distribution via Chart.js |
 | **Activity Chart** | Event type counts from the last 100 log entries |
 | **Recent Events** | Inline list of the 6 most recent integrity events |
 | **System Status** | Topbar indicator that pulses red when alerts are present |
+| **Unread Alert Badge** | Sidebar alert counter updated every 15 seconds |
 | **Auto Refresh** | Dashboard and files table refresh automatically every 10–15 seconds |
 | **Toast Notifications** | Non-blocking success/error/warning messages for all actions |
+
+## 🚨 Security Alert Center
+
+| Feature | Description |
+|---|---|
+| **Persistent Alerts** | Alerts are stored in the database and survive app restarts |
+| **Severity Levels** | CRITICAL (deleted), HIGH (modified), MEDIUM (restored) — clearly documented |
+| **Duplicate Prevention** | Only one unread alert per active incident — no alert storms |
+| **Read / Unread** | Mark individual or all alerts as read |
+| **Severity Filter** | Filter alerts by CRITICAL / HIGH / MEDIUM / LOW |
+| **Search** | Live search by filename or path |
+| **Alert Detail Modal** | Full filepath, hash comparison, timestamp and severity |
+| **Activity Timeline** | Chronological view of the last 20 alert events |
+| **Browser Notifications** | Optional — requires explicit user permission |
+
+## 📋 File Change History
+
+| Feature | Description |
+|---|---|
+| **Per-file History** | Every hash change is recorded with event type and severity |
+| **Classification** | Label each change as expected / unexpected / unclassified |
+| **Investigation Notes** | Free-text notes per change entry (up to 1000 chars) |
+| **Baseline Safety** | Classification never modifies `baseline_hash` or `current_hash` |
+
+## ⚙️ Monitoring Settings
+
+| Feature | Description |
+|---|---|
+| **Scan Interval** | Configurable 5–3600 seconds; applied to live scheduler immediately |
+| **Scheduler Status** | Live running/stopped indicator with next-scan time |
+| **Last Scan Time** | Timestamp of the most recently completed scan |
+| **Browser Notifications** | Toggle with explicit permission request |
+| **Monitor Root Display** | Shows the current authorized directory |
 
 ## 📂 File Management
 
@@ -201,6 +235,8 @@ to `127.0.0.1` only — it is not reachable from other machines.
 | `/dashboard` | Live stats, charts, recent events, quick-add file |
 | `/files` | Full file management — search, filter, details, rebaseline, remove |
 | `/logs` | Event audit trail with search and type filter |
+| `/alerts` | Security alert center — severity filters, read/unread, timeline |
+| `/settings` | Scan interval, scheduler status, browser notification preferences |
 
 ---
 
@@ -237,15 +273,16 @@ python -m pytest tests/ -v
 python -m pytest tests/ -v --cov=app --cov-report=term-missing
 ```
 
-**Verified results (feature/dashboard-ui branch):**
+**Verified results (feature/advanced-monitoring branch):**
 
 ```
-tests/test_advanced.py        4 passed   (DB persistence + live scheduler)
-tests/test_integration.py    99 passed   (16 classes — includes /files and /api/config)
-tests/test_scanner.py         7 passed   (SHA-256 unit tests)
-tests/test_security.py       33 passed, 2 skipped
+tests/test_advanced.py               4 passed   (DB persistence + live scheduler)
+tests/test_advanced_monitoring.py   50 passed   (alerts, history, settings, scheduler)
+tests/test_integration.py           99 passed   (16 classes — includes /files and /api/config)
+tests/test_scanner.py                7 passed   (SHA-256 unit tests)
+tests/test_security.py              33 passed, 2 skipped
                              ─────────────────────────
-TOTAL                       143 passed, 2 skipped, 0 failed
+TOTAL                       193 passed, 2 skipped, 0 failed
 ```
 
 The 2 skipped tests require symlink creation privileges unavailable on standard Windows.
@@ -259,6 +296,14 @@ The 2 skipped tests require symlink creation privileges unavailable on standard 
 | `GET` | `/api/status` | List all monitored files and their status |
 | `GET` | `/api/logs` | List the 100 most recent events |
 | `GET` | `/api/config` | Safe config: `monitor_root` and `scan_interval` only |
+| `GET` | `/api/alerts` | List alerts — filterable by severity and read status |
+| `GET` | `/api/alerts/unread-count` | Unread alert count for topbar badge |
+| `POST` | `/api/alerts/<id>/read` | Mark one alert as read |
+| `POST` | `/api/alerts/read-all` | Mark all alerts as read |
+| `GET` | `/api/file-history/<id>` | Change history for one monitored file |
+| `POST` | `/api/file-history/<id>/note` | Save classification and investigation note |
+| `GET` | `/api/settings` | Read current settings and scheduler status |
+| `POST` | `/api/settings` | Update scan interval or browser notification preference |
 | `POST` | `/api/add-file` | Add a file `{"filepath": "…"}` (must be inside MONITOR_ROOT) |
 | `POST` | `/api/remove-file/<id>` | Remove a file from monitoring (does not delete disk file) |
 | `POST` | `/api/rebaseline/<id>` | Accept current hash as new trusted baseline |

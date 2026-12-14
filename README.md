@@ -1,5 +1,7 @@
 # 🛡️ FileGuard — File Integrity Monitoring System
 
+[![CI](https://github.com/Devgupta20/file-integrity-monitoring-system/actions/workflows/ci.yml/badge.svg)](https://github.com/Devgupta20/file-integrity-monitoring-system/actions/workflows/ci.yml)
+
 A professional cybersecurity dashboard built for B.Tech 2nd Year.  
 FileGuard uses **SHA-256 hashing** to detect unauthorized changes to local files and displays real-time alerts through a dark-themed cybersecurity dashboard.
 
@@ -153,6 +155,17 @@ College Project/
 | Hashing | Python `hashlib` — SHA-256 |
 | Path security | Python `pathlib` — `Path.resolve()` for canonical path comparison |
 | Testing | pytest 8.2, pytest-cov |
+
+---
+
+## 🤖 Continuous Integration
+
+GitHub Actions runs on every push and pull request:
+- **Python 3.12** on `ubuntu-latest`
+- Installs `requirements.txt` and `requirements-dev.txt`
+- Runs `pip check` (dependency consistency)
+- Runs `pytest -q` (full test suite)
+- Pip dependency cache enabled for faster runs
 
 ---
 

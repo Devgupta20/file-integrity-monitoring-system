@@ -66,22 +66,27 @@ def _alert_message(event_type, filename):
     return msgs.get(event_type, f"Integrity event '{event_type}' detected for '{filename}'.")
 
 
-def _ensure_alert(db, filepath, filename, event_type, old_hash, new_hash):
+def _ensure_alert(db, filepath, filename, event_type, old_hash, new_hash, force=False):
     """
     Create a SecurityAlert only if no unresolved alert already exists
-    for this (filepath, alert_type) pair.
+    for this (filepath, alert_type) pair — unless force=True.
+
+    force=True is used when is_new_incident detected a genuine content change
+    (hash B → hash C) so we always record the new event, even if an older
+    unread alert for the same type still exists.
 
     Returns True if a new alert was created, False if a duplicate was skipped.
     """
     from app.models import SecurityAlert
 
-    existing = (
-        SecurityAlert.query
-        .filter_by(filepath=filepath, alert_type=event_type, is_read=False)
-        .first()
-    )
-    if existing:
-        return False   # duplicate — skip
+    if not force:
+        existing = (
+            SecurityAlert.query
+            .filter_by(filepath=filepath, alert_type=event_type, is_read=False)
+            .first()
+        )
+        if existing:
+            return False   # duplicate — skip
 
     severity = classify_severity(event_type)
     alert = SecurityAlert(
@@ -298,11 +303,35 @@ def scan_all_files(app):
                 monitored.last_checked = now
 
             else:
+                # Capture the hash from the PREVIOUS scan before overwriting it.
+                # This is the value we compare against to detect new content changes.
+                prev_hash = monitored.current_hash
                 monitored.current_hash = current_hash
                 monitored.last_checked = now
 
                 if current_hash != monitored.baseline_hash:
-                    if monitored.status != "MODIFIED":
+                    # Determine whether this is a new incident or the same one.
+                    #
+                    # A new incident occurs when the file's actual content has
+                    # changed since the last scan (hash B → hash C), regardless of
+                    # whether the previous alert was read or unread.  We compare
+                    # current_hash against prev_hash (captured before this loop
+                    # updated monitored.current_hash).
+                    #
+                    # Duplicate-alert scenario (same incident, suppress):
+                    #   last_scan: hash B   current: hash B   → no new alert
+                    #
+                    # New-incident scenario (create alert + history):
+                    #   last_scan: hash A   current: hash B   → status transition
+                    #   last_scan: hash B   current: hash C   → content changed again
+                    is_new_incident = (
+                        monitored.status != "MODIFIED"   # status transition
+                        or current_hash != prev_hash     # content changed again
+                    )
+                    # force=True when content changed again (B→C): always create
+                    # the alert/history even if an older unread alert exists.
+                    force_new = (monitored.status == "MODIFIED" and current_hash != prev_hash)
+                    if is_new_incident:
                         db.session.add(EventLog(
                             filepath=monitored.filepath,
                             event_type="MODIFIED",
@@ -310,7 +339,8 @@ def scan_all_files(app):
                             new_hash=current_hash,
                         ))
                         _ensure_alert(db, monitored.filepath, monitored.filename,
-                                      "MODIFIED", monitored.baseline_hash, current_hash)
+                                      "MODIFIED", monitored.baseline_hash, current_hash,
+                                      force=force_new)
                         _add_history(db, monitored.filepath, monitored.filename,
                                      "MODIFIED", monitored.baseline_hash, current_hash)
                     monitored.status = "MODIFIED"

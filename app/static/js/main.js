@@ -465,7 +465,7 @@ function initFiles() {
   if (inp) inp.addEventListener("keydown", e => { if (e.key === "Enter") submitAddFile(); });
 
   // Close modals on backdrop click
-  ["addModal", "detailModal", "confirmModal"].forEach(id => {
+  ["addModal", "detailModal", "confirmModal", "historyModal"].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.addEventListener("click", e => { if (e.target === el) el.classList.remove("open"); });
   });
@@ -701,6 +701,16 @@ function openDetailModal(f) {
   closeBtn.textContent = "Close";
   closeBtn.addEventListener("click", closeDetailModal);
 
+  // View History button — always present
+  const histBtn = document.createElement("button");
+  histBtn.className = "fg-btn fg-btn-outline";
+  histBtn.innerHTML = '<i class="bi bi-clock-history me-1"></i> View History';
+  histBtn.addEventListener("click", () => {
+    closeDetailModal();
+    openHistoryModal(f.id, f.filename);
+  });
+  actions.appendChild(histBtn);
+
   if (f.status === "MODIFIED") {
     const rebaseBtn = document.createElement("button");
     rebaseBtn.className = "fg-btn fg-btn-warning";
@@ -734,6 +744,168 @@ function copyHash(hash, btn) {
     }, 1500);
   }).catch(() => showToast("error", "Copy Failed", "Could not access clipboard."));
 }
+
+/* ---- History modal ---- */
+let _historyFileId   = null;   // monitored file id currently displayed
+let _historyEntryId  = null;   // history row id selected for note editing
+
+async function openHistoryModal(fileId, filename) {
+  _historyFileId = fileId;
+  _historyEntryId = null;
+
+  // Reset note form
+  document.getElementById("historyNoteForm").style.display = "none";
+  document.getElementById("noteFeedback").textContent = "";
+
+  // Show filename
+  const infoEl = document.getElementById("historyFileInfo");
+  if (infoEl) infoEl.textContent = filename;      // safe: textContent
+
+  // Load history
+  const tbody = document.getElementById("historyTableBody");
+  if (tbody) {
+    tbody.innerHTML = "";
+    tbody.appendChild(loadingRow(7));
+  }
+  document.getElementById("historyModal")?.classList.add("open");
+
+  try {
+    const data = await apiFetch(`/api/file-history/${fileId}`);
+    renderHistoryTable(data.history || []);
+  } catch (err) {
+    if (tbody) {
+      tbody.innerHTML = "";
+      tbody.appendChild(errorRow(7, "Failed to load history: " + err.message));
+    }
+  }
+}
+
+function renderHistoryTable(history) {
+  const tbody = document.getElementById("historyTableBody");
+  if (!tbody) return;
+  tbody.innerHTML = "";
+
+  if (history.length === 0) {
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = 7;
+    td.appendChild(emptyState("bi-clock-history", "No change history yet",
+      "History entries appear after the first modification is detected."));
+    tr.appendChild(td);
+    tbody.appendChild(tr);
+    return;
+  }
+
+  history.forEach(h => {
+    const tr = document.createElement("tr");
+
+    // Timestamp
+    const tdTs = document.createElement("td");
+    tdTs.style.fontSize = "0.78rem";
+    tdTs.textContent = h.created_at || "—";       // safe
+
+    // Event badge
+    const tdEv = document.createElement("td");
+    tdEv.appendChild(makeEventBadge(h.event_type));
+
+    // Severity badge
+    const tdSv = document.createElement("td");
+    tdSv.appendChild(makeSeverityBadge(h.severity));
+
+    // Old hash
+    const tdOld = document.createElement("td");
+    tdOld.className = "hash-cell";
+    tdOld.textContent = h.old_hash ? h.old_hash.substring(0, 12) + "…" : "—";  // safe
+    if (h.old_hash) tdOld.title = h.old_hash;
+
+    // New hash
+    const tdNew = document.createElement("td");
+    tdNew.className = "hash-cell";
+    tdNew.textContent = h.new_hash ? h.new_hash.substring(0, 12) + "…" : "—";  // safe
+    if (h.new_hash) tdNew.title = h.new_hash;
+
+    // Classification badge
+    const tdCls = document.createElement("td");
+    const clsBadge = document.createElement("span");
+    const clsMap = {
+      expected:     "badge-restored",
+      unexpected:   "badge-modified",
+      unclassified: "badge-removed",
+    };
+    clsBadge.className   = "fg-badge " + (clsMap[h.classification] || "badge-removed");
+    clsBadge.textContent = h.classification;      // safe
+    if (h.notes) clsBadge.title = h.notes;
+    tdCls.appendChild(clsBadge);
+
+    // Note button
+    const tdNote = document.createElement("td");
+    tdNote.style.textAlign = "center";
+    const noteBtn = makeBtn("outline", "bi-pencil", "Add / edit investigation note",
+      () => openNoteForm(h));
+    noteBtn.className += " fg-btn-sm";
+    tdNote.appendChild(noteBtn);
+
+    tr.appendChild(tdTs);
+    tr.appendChild(tdEv);
+    tr.appendChild(tdSv);
+    tr.appendChild(tdOld);
+    tr.appendChild(tdNew);
+    tr.appendChild(tdCls);
+    tr.appendChild(tdNote);
+    tbody.appendChild(tr);
+  });
+}
+
+function openNoteForm(h) {
+  _historyEntryId = h.id;
+
+  // Populate form with existing values
+  const sel = document.getElementById("noteClassification");
+  if (sel) sel.value = h.classification || "unclassified";
+
+  const txt = document.getElementById("noteText");
+  if (txt) txt.value = h.notes || "";
+
+  const lbl = document.getElementById("noteEntryLabel");
+  if (lbl) lbl.textContent = (h.created_at || "") + " — " + h.event_type;  // safe
+
+  document.getElementById("noteFeedback").textContent = "";
+  document.getElementById("historyNoteForm").style.display = "block";
+}
+
+function cancelHistoryNote() {
+  _historyEntryId = null;
+  document.getElementById("historyNoteForm").style.display = "none";
+}
+
+async function saveHistoryNote() {
+  if (!_historyEntryId) return;
+  const classification = document.getElementById("noteClassification")?.value || "unclassified";
+  const notes = document.getElementById("noteText")?.value || "";
+
+  try {
+    await apiFetch(`/api/file-history/${_historyEntryId}/note`, {
+      method:  "POST",
+      headers: { "Content-Type": "application/json" },
+      body:    JSON.stringify({ classification, notes }),
+    });
+    setFeedback(document.getElementById("noteFeedback"), "success", "Saved.");
+    // Reload history table to show updated classification
+    const data = await apiFetch(`/api/file-history/${_historyFileId}`);
+    renderHistoryTable(data.history || []);
+    document.getElementById("historyNoteForm").style.display = "none";
+    _historyEntryId = null;
+  } catch (err) {
+    setFeedback(document.getElementById("noteFeedback"), "error", err.message);
+  }
+}
+
+function closeHistoryModal() {
+  _historyEntryId = null;
+  document.getElementById("historyModal")?.classList.remove("open");
+  document.getElementById("historyNoteForm").style.display = "none";
+}
+
 
 /* ---- Confirm dialog ---- */
 function promptConfirm(type, id, message, btnClass) {

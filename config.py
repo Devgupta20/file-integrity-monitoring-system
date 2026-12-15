@@ -29,7 +29,34 @@ except ImportError:
     pass  # dotenv not installed — environment variables must be set another way
 
 
+# ---------------------------------------------------------------------------
+# Cloud demo mode (Render deployment)
+# ---------------------------------------------------------------------------
+# Enabled only when BOTH are true:
+#   * FIMS_DEMO_MODE is "true"/"1"/"yes"
+#   * FIMS_DEMO_PASSWORD is set (authentication is mandatory in demo mode)
+#
+# Demo mode:
+#   * Requires session login for every page and API route.
+#   * Enforces CSRF tokens on all state-changing requests.
+#   * Pins MONITOR_ROOT to the bundled monitored_files/ samples, ignoring any
+#     FIMS_MONITOR_ROOT override, so no arbitrary filesystem path is reachable.
+#   * Forces DEBUG off and marks session cookies HTTPS-only.
+_DEMO_REQUESTED = os.environ.get("FIMS_DEMO_MODE", "").strip().lower() in ("1", "true", "yes")
+_DEMO_PASSWORD = os.environ.get("FIMS_DEMO_PASSWORD", "")
+
+DEMO_MODE = _DEMO_REQUESTED and bool(_DEMO_PASSWORD)
+DEMO_MODE_REQUESTED = _DEMO_REQUESTED
+DEMO_USER = os.environ.get("FIMS_DEMO_USER", "demo")
+DEMO_PASSWORD = _DEMO_PASSWORD
+
+
 class Config:
+    # --- Cloud demo mode flags (see block above) ---
+    DEMO_MODE = DEMO_MODE
+    DEMO_MODE_REQUESTED = DEMO_MODE_REQUESTED
+    DEMO_USER = DEMO_USER
+    DEMO_PASSWORD = DEMO_PASSWORD
     # --- Security ---
     # Read from environment; fall back to a one-time random key (dev only).
     # In production always set SECRET_KEY explicitly in your .env file.
@@ -40,9 +67,16 @@ class Config:
     # This prevents directory traversal attacks and monitoring of OS system files.
     # Override with FIMS_MONITOR_ROOT env var to point at a different directory.
     # The path is resolved to its canonical absolute form at startup.
+    # In demo mode the root is PINNED to the bundled monitored_files/ samples
+    # and any env override is ignored, so the public instance can only ever
+    # touch the sample files shipped with the repository.
     MONITOR_ROOT = os.path.realpath(
-        os.environ.get("FIMS_MONITOR_ROOT")
-        or os.path.join(BASE_DIR, "monitored_files")
+        os.path.join(BASE_DIR, "monitored_files")
+        if DEMO_MODE
+        else (
+            os.environ.get("FIMS_MONITOR_ROOT")
+            or os.path.join(BASE_DIR, "monitored_files")
+        )
     )
 
     # --- Database ---
@@ -60,4 +94,8 @@ class Config:
 
     # --- Flask ---
     # Set FIMS_DEBUG=true in .env to enable detailed error pages during development.
-    DEBUG = os.environ.get("FIMS_DEBUG", "false").lower() == "true"
+    DEBUG = False if DEMO_MODE else (
+        os.environ.get("FIMS_DEBUG", "false").lower() == "true"
+    )
+    # Only send session cookies over HTTPS on the public cloud instance.
+    SESSION_COOKIE_SECURE = DEMO_MODE

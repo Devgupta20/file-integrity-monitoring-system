@@ -358,6 +358,7 @@ The 2 skipped tests require symlink creation privileges unavailable on standard 
 ## 🗺️ Roadmap (Optional Extensions)
 
 - [x] PDF and CSV report export (`/reports`)
+- [x] Secure free-tier cloud deployment (Render, Gunicorn, demo auth + CSRF)
 - [ ] Email alerts on `MODIFIED` or `DELETED` events (`smtplib`)
 - [ ] Directory watcher — monitor all files in a folder automatically
 - [ ] CSV export for the event log
@@ -366,6 +367,63 @@ The 2 skipped tests require symlink creation privileges unavailable on standard 
 
 ---
 
+## 🚀 Render Deployment (free tier)
+
+The app ships with a Gunicorn-based production entry point (`wsgi.py`) and a
+`render.yaml` blueprint, so it can be deployed free on Render without changing
+local behaviour.
+
+**Local startup stays the same:** `python run.py` (Flask dev server on
+127.0.0.1:5000, scheduler started once, dashboard unchanged).
+
+### Build / start commands (Render)
+
+- Build: `pip install -r requirements.txt`
+- Start: `gunicorn --workers 1 --bind 0.0.0.0:$PORT wsgi:app`
+
+The single worker keeps exactly one APScheduler instance, and the scheduler's
+idempotency guard blocks duplicates inside the process. Bind address and port
+come from Render's `PORT`; debug mode is always off.
+
+### Required environment variables (Render dashboard)
+
+| Variable | Purpose |
+|---|---|
+| `SECRET_KEY` | Session signing key (use Render's *Generate* button) |
+| `FIMS_DEMO_MODE=true` | Enables secure cloud demo mode |
+| `FIMS_DEMO_USER` | Login username for the demo |
+| `FIMS_DEMO_PASSWORD` | Login password — demo mode stays off unless this is set |
+
+Optional: `FIMS_SCAN_INTERVAL` (seconds between scans).
+
+### Secure cloud demo mode
+
+With `FIMS_DEMO_MODE=true` (and a password set) the app additionally:
+
+- Requires session login for every page and API route (`/login`, `/logout`);
+  unauthenticated API calls get `401`.
+- Enforces CSRF tokens on all state-changing requests (header `X-CSRF-Token`,
+  form field `csrf_token`); the UI sends them automatically.
+- Pins `MONITOR_ROOT` to the bundled `monitored_files/` samples, ignoring any
+  `FIMS_MONITOR_ROOT` override, so only the shipped sample files can be
+  monitored and arbitrary filesystem paths are unreachable.
+- Hides absolute server paths (the config/settings APIs return a label
+  instead of the container path) and never exposes secrets.
+- Disables debug mode and marks session cookies HTTPS-only.
+
+Without these variables the app behaves exactly as the local version.
+
+### Ephemeral cloud storage (documented limitation)
+
+Render's free tier has an ephemeral filesystem: the SQLite database
+(`app/database/fims.db`) and any changes to the bundled sample files are reset
+whenever the service restarts or redeploys. Logs, alerts and the watchlist are
+rebuilt on boot — demo sample files are re-registered automatically — so the
+deployment is a live demo, not persistent storage. Locally, SQLite remains a
+normal durable file. For a persistent cloud database, point `DATABASE_URL` at
+a hosted SQLAlchemy-compatible database.
+
+---
 ## 📄 License
 
 This project is for educational purposes.  

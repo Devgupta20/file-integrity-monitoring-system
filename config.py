@@ -46,6 +46,7 @@ _DEMO_REQUESTED = os.environ.get("FIMS_DEMO_MODE", "").strip().lower() in ("1", 
 _DEMO_PASSWORD = os.environ.get("FIMS_DEMO_PASSWORD", "")
 
 DEMO_MODE = _DEMO_REQUESTED and bool(_DEMO_PASSWORD)
+DEMO_MODE_REQUESTED = _DEMO_REQUESTED
 DEMO_USER = os.environ.get("FIMS_DEMO_USER", "demo")
 DEMO_PASSWORD = _DEMO_PASSWORD
 
@@ -53,6 +54,7 @@ DEMO_PASSWORD = _DEMO_PASSWORD
 class Config:
     # --- Cloud demo mode flags (see block above) ---
     DEMO_MODE = DEMO_MODE
+    DEMO_MODE_REQUESTED = DEMO_MODE_REQUESTED
     DEMO_USER = DEMO_USER
     DEMO_PASSWORD = DEMO_PASSWORD
     # --- Security ---

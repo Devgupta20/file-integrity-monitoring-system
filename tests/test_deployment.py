@@ -131,6 +131,19 @@ class TestDemoCsrf:
 
 
 class TestDemoRestrictions:
+    def test_demo_mode_refuses_to_start_without_password(self, monitor_root):
+        """FIMS_DEMO_MODE=true without FIMS_DEMO_PASSWORD must fail securely."""
+        import pytest
+        from app import create_app
+        from tests.conftest import make_test_config
+
+        cfg = make_test_config(monitor_root)
+        cfg.DEMO_MODE = False
+        cfg.DEMO_MODE_REQUESTED = True
+        cfg.DEMO_PASSWORD = None
+        with pytest.raises(RuntimeError):
+            create_app(config_class=cfg)
+
     def test_add_file_inside_root_works(self, monitor_root):
         gen = _demo_app(monitor_root)
         app = next(gen)

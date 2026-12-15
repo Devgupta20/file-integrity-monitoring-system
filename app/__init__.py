@@ -90,6 +90,14 @@ def create_app(config_class=Config):
     app = Flask(__name__)
     app.config.from_object(config_class)
 
+    # Fail securely: if demo mode was requested but credentials are missing,
+    # refuse to serve an unauthenticated public instance.
+    if app.config.get("DEMO_MODE_REQUESTED") and not app.config.get("DEMO_PASSWORD"):
+        raise RuntimeError(
+            "FIMS_DEMO_MODE=true requires FIMS_DEMO_PASSWORD (and preferably "
+            "FIMS_DEMO_USER) to be set. Refusing to start an unprotected demo."
+        )
+
     # Attach SQLAlchemy to this app instance
     db.init_app(app)
 

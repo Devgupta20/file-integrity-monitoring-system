@@ -38,6 +38,33 @@ let _refreshTimer  = null;
 
 
 /* ============================================================
+   CSRF support for cloud demo mode
+   ------------------------------------------------------------
+   In demo mode the server requires an X-CSRF-Token header matching
+   the session token published in the <meta name="csrf-token"> tag.
+   We wrap window.fetch once so every POST (including the raw fetch
+   calls in the page modules) carries the header automatically.
+   ============================================================ */
+(function installCsrfFetchWrapper() {
+  const meta = document.querySelector('meta[name="csrf-token"]');
+  if (!meta) return;                       // local mode: nothing to do
+  const token = meta.getAttribute("content");
+  const nativeFetch = window.fetch.bind(window);
+  window.fetch = function (url, options) {
+    options = Object.assign({}, options || {});
+    const method = (options.method || "GET").toUpperCase();
+    if (["POST", "PUT", "PATCH", "DELETE"].includes(method)) {
+      options.headers = Object.assign({}, options.headers || {}, {
+        "X-CSRF-Token": token,
+      });
+    }
+    return nativeFetch(url, options);
+  };
+})();
+
+
+
+/* ============================================================
    2. Sidebar / layout
    ============================================================ */
 document.addEventListener("DOMContentLoaded", () => {

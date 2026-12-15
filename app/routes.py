@@ -32,13 +32,56 @@ API ROUTES — new
 """
 
 import os
-from flask import Blueprint, render_template, request, jsonify, redirect, url_for, current_app
+from flask import Blueprint, render_template, request, jsonify, redirect, url_for, current_app, session
 
 from app import db
 from app.models import MonitoredFile, EventLog, SecurityAlert, FileHistory, AppSetting
 from app.monitor.scanner import add_file, scan_all_files
 
 main = Blueprint("main", __name__)
+
+
+# ===========================================================================
+# Health check (public in every mode) and demo-mode authentication routes
+# ===========================================================================
+
+@main.route("/healthz")
+def healthz():
+    """Liveness probe for platform health checks."""
+    return jsonify({"status": "ok"}), 200
+
+
+@main.route("/login", methods=["GET", "POST"])
+def login():
+    """
+    Demo-mode login page.
+
+    Credentials come from the FIMS_DEMO_USER / FIMS_DEMO_PASSWORD environment
+    variables (see config.py). The POST is CSRF-protected like every other
+    state-changing request.
+    """
+    error = None
+    if request.method == "POST":
+        username = request.form.get("username", "")
+        password = request.form.get("password", "")
+        if (
+            username == current_app.config.get("DEMO_USER")
+            and password == current_app.config.get("DEMO_PASSWORD")
+        ):
+            session.clear()
+            session["demo_authenticated"] = True
+            return redirect(url_for("main.dashboard"))
+        error = "Invalid credentials."
+    return render_template("login.html", error=error), (
+        401 if error else 200
+    )
+
+
+@main.route("/logout", methods=["POST"])
+def logout():
+    """End the demo session."""
+    session.clear()
+    return redirect(url_for("main.login"))
 
 
 # ===========================================================================
@@ -174,8 +217,10 @@ def api_config():
     Return safe, non-sensitive configuration for the UI.
     SECRET_KEY, DATABASE_URL and all other sensitive settings are excluded.
     """
+    demo = bool(current_app.config.get("DEMO_MODE"))
     return jsonify({
-        "monitor_root":  current_app.config.get("MONITOR_ROOT", ""),
+        "monitor_root":  "bundled demo samples (monitored_files/)" if demo
+                         else current_app.config.get("MONITOR_ROOT", ""),
         "scan_interval": current_app.config.get("SCAN_INTERVAL_SECONDS", 30),
     })
 
@@ -335,7 +380,9 @@ def api_settings_get():
         "last_scan_time":         last_scan,
         "scheduler_running":      sched_status["running"],
         "next_run_time":          sched_status["next_run_time"],
-        "monitor_root":           current_app.config.get("MONITOR_ROOT", ""),
+        "monitor_root":           "bundled demo samples (monitored_files/)"
+                                  if bool(current_app.config.get("DEMO_MODE"))
+                                  else current_app.config.get("MONITOR_ROOT", ""),
     })
 
 
